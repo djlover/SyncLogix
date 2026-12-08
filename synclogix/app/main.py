@@ -6,6 +6,10 @@ import signal
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from uuid import uuid4
+from collections import OrderedDict
+from urllib.parse import urlsplit, parse_qs
+from webui import HTML
 from pathlib import Path
 from importlib.metadata import version
 
@@ -13,7 +17,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -32,6 +36,9 @@ started = time.monotonic()
 stats = dict(plc_state="not_tested", mqtt_connected=False, reads_ok=0, reads_failed=0,
              rejected=0, reconnects=0, tag_count=0, last_success=None, last_error=None,
              last_latency_ms=None, model=None, firmware=None, worker_tick=started)
+web_results = OrderedDict()
+web_lock = threading.Lock()
+catalog = ()
 plc = None
 last_refresh = -1e9
 next_connect = 0.0
@@ -68,7 +75,19 @@ def publish(topic, data, retain=False):
                 timestamp=stamp())), qos=1)
 
 def reply(req, op, **fields):
-    publish(base + "/response/" + req["id"], dict(id=req["id"], operation=op, timestamp=stamp(), **fields))
+    result = dict(id=req["id"], operation=op, timestamp=stamp(), **fields)
+    if req.get("_web") is True:
+        try:
+            encoded = json.dumps(result, allow_nan=False)
+            if len(encoded.encode()) > 262144:
+                raise ValueError("Response too large")
+        except (TypeError, ValueError):
+            result = dict(id=req["id"], success=False, error={"code":"RESPONSE_ENCODING","message":"Unsupported or oversized value"})
+        with web_lock:
+            if req["id"] in web_results:
+                web_results[req["id"]] = result
+        return
+    publish(base + "/response/" + req["id"], result)
 
 def reject(req, op, code, message):
     count("rejected")
@@ -93,6 +112,7 @@ def on_message(c, userdata, message):
     op = message.topic.rsplit("/", 1)[-1]
     try:
         req = decode(message.payload)
+        req.pop("_web", None)
     except (ValueError, UnicodeError):
         count("rejected")
         return
@@ -124,7 +144,7 @@ def close_plc():
             log.warning("PLC session close failed")
 
 def ensure_plc():
-    global plc, next_connect, last_refresh
+    global plc, next_connect, last_refresh, catalog
     if plc is not None and plc.connected:
         return plc
     if time.monotonic() < next_connect:
@@ -141,6 +161,7 @@ def ensure_plc():
     if not driver.open():
         raise RuntimeError("PLC open failed")
     last_refresh = time.monotonic()
+    catalog = tuple(sorted(driver.tags))
     info = driver.info
     update(plc_state="session_open", tag_count=len(driver.tags),
            model=str(info.get("product_name", info.get("product_type", ""))),
@@ -150,11 +171,12 @@ def ensure_plc():
     return driver
 
 def refresh(driver):
-    global last_refresh
+    global last_refresh, catalog
     if time.monotonic()-last_refresh < cfg["refresh_cooldown_seconds"]:
         return False
     last_refresh = time.monotonic()
     driver.get_tag_list(program="*" if cfg["init_program_tags"] else None)
+    catalog = tuple(sorted(driver.tags))
     update(tag_count=len(driver.tags))
     return True
 
@@ -178,6 +200,7 @@ def process(op, req):
               **({} if refreshed else {"error":{"code":"REFRESH_COOLDOWN","message":"Catalog recently loaded"}}))
         return
     tags = read_tags(req)
+    update(last_read_tags=tags)
     if any(root_tag(tag) not in driver.tags for tag in tags):
         refresh(driver)
     begin = time.monotonic()
@@ -197,10 +220,11 @@ def process(op, req):
         output.append(row)
     if len(output) != len(tags):
         raise RuntimeError("Unexpected PLC response count")
+    failures = [x["error"]["message"] for x in output if not x["success"]]
     if any(x["success"] for x in output):
-        update(plc_state="read_ok", last_success=stamp(), last_latency_ms=elapsed, last_error=None)
+        update(plc_state="partial_read" if failures else "read_ok", last_success=stamp(), last_latency_ms=elapsed, last_error=failures[0] if failures else None)
     else:
-        update(plc_state="read_failed", last_latency_ms=elapsed, last_error="PLC_READ_FAILED")
+        update(plc_state="read_failed", last_latency_ms=elapsed, last_error=failures[0] if failures else "PLC_READ_FAILED")
     if "tag" in req:
         reply(req, op, duration_ms=elapsed, **output[0])
     else:
@@ -215,7 +239,7 @@ def worker():
         except queue.Empty:
             continue
         try:
-            if time.monotonic()-queued > 120 or not connected.is_set():
+            if time.monotonic()-queued > 120 or (not req.get("_web") and not connected.is_set()):
                 reject(req, op, "REQUEST_EXPIRED", "Request expired or MQTT disconnected")
             else:
                 process(op, req)
@@ -234,33 +258,103 @@ def worker():
         stop.wait(cfg["min_request_interval_ms"]/1000)
     close_plc()
 
-HTML = """<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SyncLogix</title><style>body{font:16px system-ui;background:#101923;color:#e3edf5;max-width:900px;margin:2rem auto;padding:1rem}a{color:#5bd2f1}pre,section{background:#1b2b39;padding:1rem;border-radius:10px;overflow:auto}h1{color:#5bd2f1}</style><h1>SyncLogix 0.1.0</h1><p>Gateway CIP / MQTT — sola lettura</p><section><h2>Diagnostica</h2><pre id="status">Loading...</pre><a href="diagnostics">Apri JSON diagnostica</a></section><section><h2>Guida MQTT Read</h2><p>Ascolta il topic di risposta prima di inviare una richiesta non retained.</p><pre>synclogix/request/read
-{"id":"test_001","tag":"ExampleTag"}
-
-synclogix/response/test_001</pre><p>Lettura multipla: usa tags invece di tag. Usa il prefisso configurato. La prima lettura carica il catalogo. I dati non sono un heartbeat del PLC.</p><h2>Write API</h2><p>Non implementata in questa versione.</p></section><script>async function refresh(){try{const r=await fetch('diagnostics',{cache:'no-store'});document.getElementById('status').textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById('status').textContent='Diagnostica non disponibile'}}refresh();setInterval(refresh,5000)</script></html>"""
-
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        path = self.path.split("?", 1)[0].rstrip("/")
-        if path.endswith("/health"):
-            data = snapshot()
-            healthy = data["worker_age_seconds"] < 180
-            body = json.dumps({"healthy":healthy}).encode()
-            self.send_response(200 if healthy else 503)
-            content_type = "application/json"
-        elif path.endswith("/diagnostics"):
-            body = json.dumps(snapshot()).encode()
-            self.send_response(200)
-            content_type = "application/json"
-        else:
-            body = HTML.encode()
-            self.send_response(200)
-            content_type = "text/html; charset=utf-8"
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
+    def send_data(self, body, status=200, content_type="application/json", download=False):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if download:
+            self.send_header("Content-Disposition", 'attachment; filename="synclogix-diagnostics.json"')
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urlsplit(self.path)
+        path = parsed.path.rstrip("/")
+        # Home Assistant Supervisor Ingress only. No published host ports.
+        if self.client_address[0] != "172.30.32.2" and not path.endswith("/health"):
+            self.send_data({"error":"Forbidden"}, 403)
+            return
+        if path.endswith("/health"):
+            healthy = snapshot()["worker_age_seconds"] < 180
+            self.send_data({"healthy":healthy}, 200 if healthy else 503)
+        elif path.endswith("/diagnostics") or path.endswith("/export"):
+            data = snapshot()
+            if path.endswith("/export"):
+                data.pop("last_read_tags", None)
+                data.pop("last_error", None)
+            self.send_data(data, download=path.endswith("/export"))
+        elif path.endswith("/settings"):
+            self.send_data({"base_topic":base,"write_enabled":False})
+        elif path.endswith("/catalog"):
+            args = parse_qs(parsed.query)
+            q = args.get("q", [""])[0][:160].casefold()
+            try:
+                offset, limit = page({"offset":int(args.get("offset",["0"])[0]),"limit":100})
+            except ValueError:
+                self.send_data({"error":"Invalid offset"}, 400)
+                return
+            names = [name for name in catalog if q in name.casefold()]
+            self.send_data({"total":len(names),"offset":offset,"tags":names[offset:offset+limit]})
+        elif path.endswith("/result"):
+            key = parse_qs(parsed.query).get("id",[""])[0]
+            with web_lock:
+                result = web_results.get(key)
+            self.send_data(result if result is not None else {"error":"Unknown or expired request"},
+                           200 if result is not None else 404)
+        else:
+            self.send_data(HTML.encode(), content_type="text/html; charset=utf-8")
+
+    def do_POST(self):
+        if self.client_address[0] != "172.30.32.2":
+            self.send_data({"error":"Forbidden"}, 403)
+            return
+        if not self.path.rstrip("/").endswith("/command") or self.headers.get("X-SyncLogix-Request") != "1":
+            self.send_data({"error":"Invalid request"}, 400)
+            return
+        try:
+            length = int(self.headers.get("Content-Length","0"))
+            if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
+                raise ValueError("Invalid request size or content type")
+            req = json.loads(self.rfile.read(length))
+            if not isinstance(req, dict):
+                raise ValueError("Expected object")
+            op = req.pop("operation", "read")
+            if op not in ("read","tags","refresh"):
+                raise ValueError("Unsupported operation")
+            if op == "read":
+                read_tags(req)
+            if op == "tags":
+                page(req)
+            key = "web_" + uuid4().hex
+            req.update(id=key, _web=True)
+            with web_lock:
+                if len(web_results) >= 32:
+                    completed = next((k for k,v in web_results.items() if not v.get("pending")), None)
+                    if completed is None:
+                        raise queue.Full
+                    web_results.pop(completed)
+                web_results[key] = {"pending":True,"id":key}
+            try:
+                jobs.put_nowait((time.monotonic(), op, req))
+            except queue.Full:
+                with web_lock:
+                    web_results.pop(key,None)
+                raise
+            self.send_data({"id":key},202)
+        except queue.Full:
+            self.send_data({"error":"Queue full"},429)
+        except (ValueError,TypeError):
+            self.send_data({"error":"Invalid command or tag"},400)
+
     def log_message(self, fmt, *args):
         pass
 

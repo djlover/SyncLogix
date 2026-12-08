@@ -1,4 +1,4 @@
-# SyncLogix 0.1.0
+# SyncLogix 0.1.1
 
 Configure plc_path as the PLC IP or a pycomm3 route (e.g. 192.0.2.10/0; example only). Standard Forward Open (500 bytes) for legacy controllers. Configure an authenticated broker account. The gateway connects to PLC only on demand; first read loads the catalog and may take longer than subsequent reads. Configure init_program_tags=false if initial upload is too costly.
 
@@ -17,3 +17,6 @@ Single response: id, operation, success, tag, value, type, quality, duration_ms,
 MQTT status topic: online/offline (retained; last will). Diagnostics topic: JSON, every 10 seconds, non-retained. Ingress provides live status, health and diagnostics JSON via relative links. For initial debug use the add-on Logs; tag values are not logged by default. Write is not implemented. Future versions will document subscriptions, Discovery and Node-RED.
 
 Italiano: installa dal repository add-on, imposta IP PLC e credenziali MQTT, avvia manualmente. Sottoscrivi il topic di risposta prima di inviare la richiesta. Prova un solo TAG e confronta con Node-RED. Per il primo test attendi fino a 120 secondi per il caricamento catalogo. Non usare dati non aggiornati per funzioni di sicurezza.
+
+## Web UI
+Use Ingress from the HA sidebar. Read one tag per line, up to 20. Names are case-sensitive, including UDT members. Load catalog explicitly; search cached root names and click to copy into input. No periodic PLC reads. Web commands share the same bounded queue as MQTT. Diagnostics export omits last tag names and detailed error; review before sharing. Access via Supervisor Ingress only. No write operation.
