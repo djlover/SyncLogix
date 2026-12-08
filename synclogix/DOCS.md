@@ -1,0 +1,19 @@
+# SyncLogix 0.1.0
+
+Configure plc_path as the PLC IP or a pycomm3 route (e.g. 192.0.2.10/0; example only). Standard Forward Open (500 bytes) for legacy controllers. Configure an authenticated broker account. The gateway connects to PLC only on demand; first read loads the catalog and may take longer than subsequent reads. Configure init_program_tags=false if initial upload is too costly.
+
+Subscribe to synclogix/response/# before publishing. Replace synclogix with configured base topic. QoS 1, retain false; unique id per request (letters, digits, underscore, hyphen, max 64). Never reuse an ID for an unrelated request.
+
+| Request topic suffix | JSON |
+|---|---|
+| request/read | {"id":"r1","tag":"ExampleTag"} |
+| request/read | {"id":"r2","tags":["ExampleTag","ExampleArray[0]"]} |
+| request/tags | {"id":"r3","offset":0,"limit":100} |
+| request/refresh | {"id":"r4"} |
+| request/write | {"id":"r5"} (always rejected) |
+
+Single response: id, operation, success, tag, value, type, quality, duration_ms, timestamp (UTC), error if applicable. Multi response: results array of per-tag objects, success true only if all succeed. Catalog is paginated. Automatic refresh on unknown root tag, throttled; explicit refresh also throttled. Array count syntax {N} limited to 100. Maximum 20 tags/request. Maximum payload 8 KiB, response 256 KiB, 32 queued requests, minimum interval 1 second. Requests older than 120 seconds in queue expire. Do not treat status as a heartbeat for the PLC; it reports last observed communication, which may be old. No background polling yet.
+
+MQTT status topic: online/offline (retained; last will). Diagnostics topic: JSON, every 10 seconds, non-retained. Ingress provides live status, health and diagnostics JSON via relative links. For initial debug use the add-on Logs; tag values are not logged by default. Write is not implemented. Future versions will document subscriptions, Discovery and Node-RED.
+
+Italiano: installa dal repository add-on, imposta IP PLC e credenziali MQTT, avvia manualmente. Sottoscrivi il topic di risposta prima di inviare la richiesta. Prova un solo TAG e confronta con Node-RED. Per il primo test attendi fino a 120 secondi per il caricamento catalogo. Non usare dati non aggiornati per funzioni di sicurezza.

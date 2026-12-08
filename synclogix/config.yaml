@@ -1,0 +1,43 @@
+name: SyncLogix
+version: "0.1.0"
+slug: synclogix
+description: Read-only MQTT to Rockwell EtherNet/IP gateway (experimental)
+url: https://github.com/djlover/SyncLogix
+arch:
+  - amd64
+startup: application
+boot: manual
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:lan-connect
+panel_admin: true
+watchdog: http://[HOST]:8099/health
+options:
+  plc_path: ""
+  mqtt_host: core-mosquitto
+  mqtt_port: 1883
+  mqtt_username: ""
+  mqtt_password: ""
+  base_topic: synclogix
+  client_id: synclogix
+  socket_timeout: 5
+  min_request_interval_ms: 1000
+  reconnect_delay_seconds: 10
+  refresh_cooldown_seconds: 60
+  init_program_tags: true
+  log_level: info
+schema:
+  plc_path: str
+  mqtt_host: str
+  mqtt_port: port
+  mqtt_username: str
+  mqtt_password: password
+  base_topic: str
+  client_id: str
+  socket_timeout: int(2,15)
+  min_request_interval_ms: int(1000,60000)
+  reconnect_delay_seconds: int(5,300)
+  refresh_cooldown_seconds: int(30,3600)
+  init_program_tags: bool
+  log_level: list(info|debug|warning|error)

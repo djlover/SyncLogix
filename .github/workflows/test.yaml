@@ -1,0 +1,18 @@
+name: Test SyncLogix
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r synclogix/requirements.txt
+      - run: python -m compileall -q synclogix/app
+      - run: PYTHONPATH=synclogix/app python -m unittest discover -s synclogix/tests -v
+      - run: docker build -t synclogix-test synclogix
