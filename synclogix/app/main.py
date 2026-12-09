@@ -24,7 +24,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -505,10 +505,10 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_read_tags", None)
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
-        elif path.endswith("/node-red-contrib-synclogix-0.9.2.tgz"):
-            self.send_data(Path("/app/node-red-contrib-synclogix-0.9.2.tgz").read_bytes(),
+        elif path.endswith("/node-red-contrib-synclogix-0.9.3.tgz"):
+            self.send_data(Path("/app/node-red-contrib-synclogix-0.9.3.tgz").read_bytes(),
                            content_type="application/gzip", download=True,
-                           filename="node-red-contrib-synclogix-0.9.2.tgz")
+                           filename="node-red-contrib-synclogix-0.9.3.tgz")
         elif path.endswith("/events"):
             with event_lock:
                 self.send_data(list(error_events))
@@ -553,6 +553,9 @@ class Handler(BaseHTTPRequestHandler):
             parent = args.get("parent", [""])[0]
             rows = children.get(parent, []) if parent else roots
             rows = [r for r in rows if q in r["name"].casefold() or q in r["type"].casefold() or q in r["kind"].casefold()]
+            name_filter = args.get("name", [""])[0][:160].casefold().strip()
+            type_filter = args.get("type", [""])[0][:160].casefold().strip()
+            rows = [r for r in rows if name_filter in r["name"].casefold() and (type_filter in r["type"].casefold() or type_filter in r["kind"].casefold())]
             self.send_data({"total":len(rows),"offset":offset,"tags":[r["name"] for r in rows[offset:offset+limit]],"entries":rows[offset:offset+limit]})
         elif path.endswith("/result"):
             key = parse_qs(parsed.query).get("id",[""])[0]

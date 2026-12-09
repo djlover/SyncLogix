@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3 — Catalogo TAG
+Solo rifinitura del catalogo dalla base 0.9.2: tabella compatta con intestazioni fisse, righe alternate, colonne Nome TAG, Tipo/struttura, Dimensioni e Azioni. Filtri indipendenti nelle intestazioni Nome e Tipo, attivabili con icona imbuto; ricerca combinata su tutta la cache del livello corrente prima della paginazione. Espansione UDT e pulsanti Seleziona/Monitora invariati. Nessuna modifica alle sottoscrizioni, dashboard, guida, driver o runtime palette.
+
+
 ## 0.9.2 — dashboard e guida
 Dashboard raggruppata in Server/MQTT, PLC/EtherNet/IP, Home Assistant e Scrittura controllata, con colori e icone SVG locali. Stato PLC riferito all'ultima operazione; numero entità Discovery indica configurazioni, non disponibilità reale HA. La guida MQTT e le istruzioni Node-RED sono nella scheda Documentazione dell'add-on; nella web UI rimane il download della palette e gli helper operativi espandibili. Nessuna modifica al motore CIP, polling o runtime palette.
 

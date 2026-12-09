@@ -1,5 +1,5 @@
 name: SyncLogix
-version: "0.9.2"
+version: "0.9.3"
 slug: synclogix
 description: Controlled MQTT to Rockwell EtherNet/IP gateway (experimental)
 url: https://github.com/djlover/SyncLogix
