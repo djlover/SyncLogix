@@ -2,7 +2,7 @@
 
 MQTT / EtherNet/IP CIP gateway for Home Assistant and Node-RED.
 
-**0.1.2 — experimental, read only.** Target: HA OS amd64, CompactLogix L35E firmware 17.12 (single and multiple REAL/UDT reads validated on hardware).
+**0.2.0 — experimental, read only.** Target: HA OS amd64, CompactLogix L35E firmware 17.12 (single and multiple REAL/UDT reads validated on hardware).
 
 ## Install
 Add https://github.com/djlover/SyncLogix to the Home Assistant app/add-on store repositories (not HACS). Install SyncLogix. Set PLC path, MQTT broker and a dedicated MQTT username/password in Configuration. Keep protection enabled. Initially disable auto-update and auto-start. Start manually. Open Web UI or Logs.
@@ -17,3 +17,5 @@ Publish non-retained JSON to `synclogix/request/read`:
 Listen to `synclogix/response/test_001` first. Use a real, harmless existing tag. Compare with Node-RED. Read-only test; do not use for protective functions.
 
 See [API](synclogix/DOCS.md), [roadmap](ROADMAP.md), [security](SECURITY.md). No PLC writes are implemented.
+
+Persistent MQTT subscriptions available in 0.2.0; polling OFF by default. See DOCS.md.

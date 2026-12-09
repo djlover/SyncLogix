@@ -1,4 +1,4 @@
-# SyncLogix 0.1.2
+# SyncLogix 0.2.0
 
 Configure plc_path as the PLC IP or a pycomm3 route (e.g. 192.0.2.10/0; example only). Standard Forward Open (500 bytes) for legacy controllers. Configure an authenticated broker account. The gateway connects to PLC only on demand; first read loads the catalog and may take longer than subsequent reads. Configure init_program_tags=false if initial upload is too costly.
 
@@ -22,3 +22,6 @@ Italiano: installa dal repository add-on, imposta IP PLC e credenziali MQTT, avv
 Use Ingress from the HA sidebar. Read one tag per line, up to 20. Names are case-sensitive, including UDT members. Load catalog explicitly; search cached root names and click to copy into input. No periodic PLC reads. Web commands share the same bounded queue as MQTT. Diagnostics export omits last tag names and detailed error; review before sharing. Access via Supervisor Ingress only. No write operation.
 
 Catalog now displays types and array dimensions, with expansion for scalar structures when metadata is available. Array indexing remains manual. Search is local to the current level. STRUCT includes UDTs and built-in structures. MQTT catalog response remains unchanged.
+
+## Subscriptions (0.2.0)
+Enable polling_enabled in add-on configuration and restart when ready. Add using request/subscribe with {"id":"req1","subscription_id":"temperature","tag":"Example.Value","interval_ms":5000,"publish_on_change":true,"heartbeat_seconds":30,"persist":true}. Response: response/req1; values: state/temperature, QoS 1, non-retained, timestamp and quality. Remove via request/unsubscribe with {"id":"req2","subscription_id":"temperature"}. List via request/list with {"id":"req3"}. If subscription_id omitted, id is used. Intervals best effort: manual requests take priority and can delay polling. Heartbeat means republication on polling opportunity, not independent PLC heartbeat. Consumers must expire stale values and check quality. Up to 32 subscriptions, 20 per batch, minimum interval 5000 ms, no background reads if disabled. /data/subscriptions.json persisted atomically. No automatic entity creation yet. Prior no-polling description applies to 0.1.x only.

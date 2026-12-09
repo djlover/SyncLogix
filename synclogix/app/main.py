@@ -11,6 +11,7 @@ from collections import OrderedDict
 from urllib.parse import urlsplit, parse_qs
 from webui import HTML
 from catalog import build_catalog
+from subscriptions import Subscriptions
 from pathlib import Path
 from importlib.metadata import version
 
@@ -18,7 +19,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.1.2"
+VERSION = "0.2.0"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -40,6 +41,9 @@ stats = dict(plc_state="not_tested", mqtt_connected=False, reads_ok=0, reads_fai
 web_results = OrderedDict()
 web_lock = threading.Lock()
 catalog = ((), {})
+subscriptions = Subscriptions('/data/subscriptions.json')
+subscription_view = tuple(subscriptions.items.values())
+poll_enabled = cfg.get('polling_enabled', False)
 plc = None
 last_refresh = -1e9
 next_connect = 0.0
@@ -58,7 +62,7 @@ def snapshot():
     result["worker_age_seconds"] = round(time.monotonic() - result.pop("worker_tick"), 1)
     result.update(version=VERSION, pycomm3=version("pycomm3"), paho_mqtt=version("paho-mqtt"),
                   uptime_seconds=int(time.monotonic()-started), queue_depth=jobs.qsize(),
-                  write_enabled=False, timestamp=stamp())
+                  write_enabled=False, polling_enabled=poll_enabled, active_subscriptions=len(subscription_view), timestamp=stamp())
     return result
 
 def publish(topic, data, retain=False):
@@ -121,7 +125,7 @@ def on_message(c, userdata, message):
         reject(req, op, "RETAINED_REQUEST", "Retained requests are not accepted")
     elif op == "write":
         reject(req, op, "WRITE_DISABLED", "PLC writes are not implemented")
-    elif op not in ("read", "tags", "refresh"):
+    elif op not in ("read", "tags", "refresh", "subscribe", "unsubscribe", "list"):
         reject(req, op, "UNKNOWN_OPERATION", "Unsupported operation")
     else:
         try:
@@ -188,6 +192,23 @@ def root_tag(tag):
     return re.split(r"[\[.{]", tag, maxsplit=1)[0]
 
 def process(op, req):
+    global subscription_view
+    if op in ("subscribe", "unsubscribe", "list"):
+        try:
+            if op == "subscribe":
+                item = subscriptions.add(req)
+                subscription_view = tuple(subscriptions.items.values())
+                reply(req, op, success=True, subscription=item, polling_enabled=poll_enabled)
+            elif op == "unsubscribe":
+                sid = req.get("subscription_id", req["id"])
+                removed = subscriptions.remove(sid)
+                subscription_view = tuple(subscriptions.items.values())
+                reply(req, op, success=removed, subscription_id=sid)
+            else:
+                reply(req, op, success=True, subscriptions=list(subscription_view), polling_enabled=poll_enabled)
+        except (ValueError, OSError) as exc:
+            reject(req, op, "SUBSCRIPTION_ERROR", str(exc) if isinstance(exc, ValueError) else "Persistence failed")
+        return
     driver = ensure_plc()
     if op == "tags":
         offset, limit = page(req)
@@ -231,6 +252,62 @@ def process(op, req):
     else:
         reply(req, op, success=all(x["success"] for x in output), results=output, duration_ms=elapsed)
 
+def poll_once():
+    global next_connect
+    ids = subscriptions.due(time.monotonic())
+    if not ids or not connected.is_set():
+        return False
+    tags = list(dict.fromkeys(subscriptions.items[sid]["tag"] for sid in ids))
+    values = {}
+    try:
+        driver = ensure_plc()
+        if any(root_tag(tag) not in driver.tags for tag in tags):
+            refresh(driver)
+        begin = time.monotonic()
+        result = driver.read(*tags)
+        result = result if isinstance(result, list) else [result]
+        elapsed = round((time.monotonic()-begin)*1000,1)
+        if len(result) != len(tags):
+            raise RuntimeError("Unexpected PLC response count")
+        for tag,item in zip(tags,result):
+            ok = bool(item)
+            values[tag] = dict(tag=tag,value=item.value if ok else None,
+                               type=item.type if ok else None,quality="good" if ok else "bad",
+                               success=ok,duration_ms=elapsed)
+            if not ok:
+                values[tag]["error"] = {"code":"PLC_READ_FAILED","message":str(item.error)[:300]}
+            count("reads_ok" if ok else "reads_failed")
+        good = sum(x["success"] for x in values.values())
+        update(plc_state="read_ok" if good == len(tags) else "partial_read" if good else "read_failed",
+               last_latency_ms=elapsed,last_error=next((x["error"]["message"] for x in values.values() if not x["success"]),None))
+        if good:
+            update(last_success=stamp())
+    except Exception as exc:
+        log.warning("PLC polling failed: %s",type(exc).__name__)
+        close_plc()
+        next_connect = max(next_connect,time.monotonic()+cfg["reconnect_delay_seconds"]) if str(exc) != "PLC reconnect cooldown" else next_connect
+        update(plc_state="error",last_error=type(exc).__name__)
+        count("reads_failed",len(tags))
+        values = {tag:dict(tag=tag,value=None,type=None,quality="bad",success=False,
+                           error={"code":"PLC_ERROR","message":type(exc).__name__}) for tag in tags}
+    now = time.monotonic()
+    for sid in ids:
+        subscriptions.advance(sid,now)
+        tag = subscriptions.items[sid]["tag"]
+        data = dict(id=sid,timestamp=stamp(),**values[tag])
+        try:
+            encoded = json.dumps(data,allow_nan=False,ensure_ascii=False)
+            if len(encoded.encode()) > 262144:
+                raise ValueError("Value too large")
+        except (ValueError,TypeError):
+            data = dict(id=sid,tag=tag,timestamp=stamp(),value=None,quality="bad",
+                        success=False,error={"code":"RESPONSE_ENCODING","message":"Unsupported or oversized value"})
+        if subscriptions.should_publish(sid,data,now) and connected.is_set():
+            sent = client.publish(base+"/state/"+sid,json.dumps(data,allow_nan=False),qos=1,retain=False)
+            if sent.rc == mqtt.MQTT_ERR_SUCCESS:
+                subscriptions.mark_sent(sid,data,now)
+    return True
+
 def worker():
     global next_connect
     while not stop.is_set():
@@ -238,6 +315,8 @@ def worker():
         try:
             queued, op, req = jobs.get(timeout=0.5)
         except queue.Empty:
+            if poll_enabled and poll_once():
+                stop.wait(cfg['min_request_interval_ms']/1000)
             continue
         try:
             if time.monotonic()-queued > 120 or (not req.get("_web") and not connected.is_set()):
@@ -293,6 +372,8 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_read_tags", None)
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
+        elif path.endswith("/subscriptions"):
+            self.send_data({"polling_enabled":poll_enabled,"subscriptions":list(subscription_view)})
         elif path.endswith("/settings"):
             self.send_data({"base_topic":base,"write_enabled":False})
         elif path.endswith("/catalog"):
@@ -332,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(req, dict):
                 raise ValueError("Expected object")
             op = req.pop("operation", "read")
-            if op not in ("read","tags","refresh"):
+            if op not in ("read","tags","refresh","subscribe","unsubscribe","list"):
                 raise ValueError("Unsupported operation")
             if op == "read":
                 read_tags(req)

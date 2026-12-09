@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+Persistent read subscriptions, batched polling, change/heartbeat publishing, Ingress management, MQTT subscribe/unsubscribe/list, polling OFF by default, 32 subscriptions max, minimum 5 seconds, non-retained state, original PLC icon. Hardware polling validation pending.
+
+
 ## 0.1.2
 Typed catalog with structure names, array dimensions and expandable scalar structure members. Search by name/type at current level. Metadata only, no additional PLC reads. Existing MQTT protocol unchanged. Hardware metadata validation pending.
 
