@@ -1,4 +1,4 @@
-# SyncLogix 0.5.0
+# SyncLogix 0.5.1
 
 Configure plc_path as the PLC IP or a pycomm3 route (e.g. 192.0.2.10/0; example only). Standard Forward Open (500 bytes) for legacy controllers. Configure an authenticated broker account. The gateway connects to PLC only on demand; first read loads the catalog and may take longer than subsequent reads. Configure init_program_tags=false if initial upload is too costly.
 
@@ -34,3 +34,9 @@ In the web subscription form enable Create entity, choose sensor or binary_senso
 Import nodered/synclogix-read.json from the editor menu. It uses standard nodes only. Open the subflow definition and configure the MQTT In and MQTT Out to use the same existing broker configuration, or configure the imported shared broker once (credentials not included). Default host core-mosquitto. Deploy. Drag SyncLogix Read from palette.
 
 TAG nonempty: fixed tag. TAG empty: use msg.topic. Inject a message to trigger a fresh read. BASE_TOPIC defaults to synclogix, must match add-on. TIMEOUT_MS default 15000 (increase for first catalog upload). Output 1 original message with payload = native PLC value; synclogix metadata. Output 2 original message with payload null and synclogix.error. No retry. Max 16 outstanding per instance. Node status: green last successful read with value and latency; yellow waiting/reading; red on error/timeout/broker or gateway offline. Gateway heartbeat uses diagnostics every 10 seconds, stale after 35 seconds. Idle PLC status cannot be guaranteed; a read is needed. MQTT In subscribes to base/#; filter internal messages; shared broker config avoids additional broker connections. Use ACLs. Do not use for protective functions. Test against harmless tags before switching flows. Import and live Node-RED behavior not yet validated. This is the Read milestone; other subflows deferred.
+
+# SyncLogix Node-RED palette 0.5.1
+
+Install the .tgz from SyncLogix Web UI using Manage palette > Install > upload module, if enabled. Restart Node-RED if requested. If upload is disabled, use npm install /path/to/node-red-contrib-synclogix-0.5.1.tgz from the actual Node-RED user directory in its environment, or the add-on npm_packages option if supported. The package requires the mqtt npm dependency; internet access or a cached dependency is needed. No automatic install from SyncLogix.
+
+Drag Read from SyncLogix category. Configure one shared SyncLogix MQTT broker with URL mqtt://core-mosquitto:1883 for HA Mosquitto, or your actual broker URL. Enter MQTT credentials. Use the same base topic as gateway. Wait for live diagnostics (every 10s). Fixed TAG or empty to use msg.topic. Output 1 value, output 2 error. Green last read, yellow waiting, red failure. No background PLC polling from node. Do not use for protective functions. Native module and upload workflow not yet validated on target Node-RED. Updates: upload newer .tgz, or reinstall with npm; keep same node types. No npm registry publication.

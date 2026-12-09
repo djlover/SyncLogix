@@ -20,7 +20,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -392,7 +392,7 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(5)
 
-    def send_data(self, body, status=200, content_type="application/json", download=False):
+    def send_data(self, body, status=200, content_type="application/json", download=False, filename=None):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
         self.send_response(status)
@@ -400,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if download:
-            self.send_header("Content-Disposition", 'attachment; filename="synclogix-diagnostics.json"')
+            self.send_header("Content-Disposition", 'attachment; filename="' + (filename or "synclogix-diagnostics.json") + '"')
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -421,6 +421,10 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_read_tags", None)
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
+        elif path.endswith("/node-red-contrib-synclogix-0.5.1.tgz"):
+            self.send_data(Path("/app/node-red-contrib-synclogix-0.5.1.tgz").read_bytes(),
+                           content_type="application/gzip", download=True,
+                           filename="node-red-contrib-synclogix-0.5.1.tgz")
         elif path.endswith("/nodered-read.json"):
             self.send_data(Path("/app/nodered-read.json").read_bytes(), content_type="application/json")
         elif path.endswith("/subscriptions"):

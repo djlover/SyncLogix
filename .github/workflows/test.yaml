@@ -16,4 +16,10 @@ jobs:
       - run: python -m compileall -q synclogix/app
       - run: PYTHONPATH=synclogix/app python -m unittest discover -s synclogix/tests -v
       - run: PYTHONPATH=synclogix/app python -c "from webui import HTML; assert 'SyncLogix' in HTML"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check synclogix/palette/synclogix.js
+      - run: npm pack --dry-run
+        working-directory: synclogix/palette
       - run: docker build -t synclogix-test synclogix

@@ -1,0 +1,5 @@
+# SyncLogix Node-RED palette 0.5.1
+
+Install the .tgz from SyncLogix Web UI using Manage palette > Install > upload module, if enabled. Restart Node-RED if requested. If upload is disabled, use npm install /path/to/node-red-contrib-synclogix-0.5.1.tgz from the actual Node-RED user directory in its environment, or the add-on npm_packages option if supported. The package requires the mqtt npm dependency; internet access or a cached dependency is needed. No automatic install from SyncLogix.
+
+Drag Read from SyncLogix category. Configure one shared SyncLogix MQTT broker with URL mqtt://core-mosquitto:1883 for HA Mosquitto, or your actual broker URL. Enter MQTT credentials. Use the same base topic as gateway. Wait for live diagnostics (every 10s). Fixed TAG or empty to use msg.topic. Output 1 value, output 2 error. Green last read, yellow waiting, red failure. No background PLC polling from node. Do not use for protective functions. Native module and upload workflow not yet validated on target Node-RED. Updates: upload newer .tgz, or reinstall with npm; keep same node types. No npm registry publication.

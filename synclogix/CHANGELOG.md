@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+Native Node-RED palette Read and shared MQTT config node; versioned tgz built into add-on and served by Ingress; integrated installation guide. No automatic install, no new privileges. Hardware and Node-RED installation validation pending.
+
+
 ## 0.5.0
 Node-RED Read subflow, fixed TAG or msg.topic, correlation, timeout, visual status, shared MQTT broker, error output, Ingress download. Other subflows deferred. No PLC driver changes or writes.
 

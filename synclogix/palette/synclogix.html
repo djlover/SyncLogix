@@ -1,0 +1,21 @@
+<script type="text/javascript">
+RED.nodes.registerType("synclogix-broker",{category:"config",defaults:{name:{value:""},url:{value:"mqtt://core-mosquitto:1883",required:true},base:{value:"synclogix",required:true}},credentials:{username:{type:"text"},password:{type:"password"}},label:function(){return this.name||this.url;}});
+RED.nodes.registerType("synclogix-read",{category:"SyncLogix",color:"#68b6d2",defaults:{name:{value:""},broker:{value:"",type:"synclogix-broker",required:true},tag:{value:""},timeout:{value:15000,required:true,validate:RED.validators.number()}},inputs:1,outputs:2,icon:"synclogix.svg",paletteLabel:"Read",label:function(){return this.name||this.tag||"SyncLogix Read";},outputLabels:["PLC value","Error"]});
+</script>
+<script type="text/html" data-template-name="synclogix-broker">
+<div class="form-row"><label for="node-config-input-name">Name</label><input id="node-config-input-name"></div>
+<div class="form-row"><label for="node-config-input-url">MQTT URL</label><input id="node-config-input-url"></div>
+<div class="form-row"><label for="node-config-input-base">Base topic</label><input id="node-config-input-base"></div>
+<div class="form-row"><label for="node-config-input-username">Username</label><input id="node-config-input-username"></div>
+<div class="form-row"><label for="node-config-input-password">Password</label><input type="password" id="node-config-input-password"></div>
+</script>
+<script type="text/html" data-template-name="synclogix-read">
+<div class="form-row"><label for="node-input-name">Name</label><input id="node-input-name"></div>
+<div class="form-row"><label for="node-input-broker">Broker</label><input id="node-input-broker"></div>
+<div class="form-row"><label for="node-input-tag">PLC TAG</label><input id="node-input-tag" placeholder="Empty = msg.topic"></div>
+<div class="form-row"><label for="node-input-timeout">Timeout ms</label><input type="number" id="node-input-timeout"></div>
+<div class="form-tips">TAG fisso oppure msg.topic se vuoto. Prima uscita valore, seconda errore.</div>
+</script>
+<script type="text/html" data-help-name="synclogix-read">
+<p>Reads one PLC tag through SyncLogix MQTT. No direct PLC connection or write.</p><h3>Inputs</h3><dl class="message-properties"><dt>topic <span class="property-type">string</span></dt><dd>Exact case-sensitive PLC tag when configured TAG is empty.</dd></dl><h3>Outputs</h3><ol><li>Original message with PLC value in <code>msg.payload</code> and metadata in <code>msg.synclogix</code>.</li><li>Error with null payload and <code>msg.synclogix.error</code>.</li></ol><p>Green: last successful read; yellow: waiting; red: communication or read error. Gateway heartbeat is not a continuous PLC test. Use unique broker config shared by all Read nodes.</p>
+</script>
