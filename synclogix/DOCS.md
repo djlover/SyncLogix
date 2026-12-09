@@ -1,45 +1,178 @@
-# SyncLogix 0.5.1
+# SyncLogix 0.8.0 — Manuale operativo
 
-Configure plc_path as the PLC IP or a pycomm3 route (e.g. 192.0.2.10/0; example only). Standard Forward Open (500 bytes) for legacy controllers. Configure an authenticated broker account. The gateway connects to PLC only on demand; first read loads the catalog and may take longer than subsequent reads. Configure init_program_tags=false if initial upload is too costly.
+Gateway MQTT per PLC Rockwell EtherNet/IP, con interfaccia Home Assistant e palette nativa Node-RED. Versione sperimentale: utilizzare inizialmente su variabili di prova, non per funzioni di sicurezza.
 
-Subscribe to synclogix/response/# before publishing. Replace synclogix with configured base topic. QoS 1, retain false; unique id per request (letters, digits, underscore, hyphen, max 64). Never reuse an ID for an unrelated request.
+## 1. Configurazione dell'applicazione
 
-| Request topic suffix | JSON |
+Impostazioni → Applicazioni → SyncLogix → Configurazione. Salvare e riavviare dopo ogni modifica. Il driver usa Standard Forward Open (500 byte), per compatibilità con controller legacy. Il primo accesso al PLC carica il catalogo e può richiedere più tempo. Compatibilità di lettura verificata su CompactLogix 1769-L35E/B firmware 17.12; altre combinazioni richiedono collaudo.
+
+| Opzione | Default | Significato |
+|---|---|---|
+| plc_path | vuoto | IP PLC o percorso CIP, es. 192.0.2.10/0 (indirizzo di esempio) |
+| mqtt_host | core-mosquitto | Broker MQTT |
+| mqtt_port | 1883 | Porta broker |
+| mqtt_username / mqtt_password | vuoti | Credenziali MQTT dedicate, obbligatorie |
+| base_topic | synclogix | Prefisso dei topic |
+| client_id | synclogix | Identificativo MQTT univoco |
+| socket_timeout | 5 | Timeout socket in secondi (2–15) |
+| min_request_interval_ms | 1000 | Pausa minima fra operazioni (1000–60000 ms) |
+| reconnect_delay_seconds | 10 | Attesa riconnessione (5–300 s) |
+| refresh_cooldown_seconds | 60 | Attesa fra refresh catalogo (30–3600 s) |
+| init_program_tags | true | Include Program Tags nel catalogo |
+| log_level | info | info, debug, warning, error |
+| polling_enabled | false | Abilita sottoscrizioni periodiche |
+| discovery_prefix | homeassistant | Prefisso MQTT Discovery |
+| write_enabled | false | Abilita scrittura controllata |
+| write_allowlist | [] | Elenco esatto TAG autorizzati |
+
+Usare credenziali MQTT con ACL limitate ai topic necessari. Non esporre MQTT a Internet. Non cambiare base_topic, client_id o discovery_prefix senza pianificare la rimozione delle precedenti configurazioni Discovery retained.
+
+## 2. Interfaccia web
+
+Aprire SyncLogix dalla barra laterale di Home Assistant (Ingress amministratore). La dashboard mostra MQTT, ultimo stato PLC, latenza, catalogo, contatori letture/scritture, coda, sottoscrizioni, Discovery e polling. Non è un heartbeat continuo del PLC.
+
+- **Lettura manuale:** un TAG per riga, fino a 20. Il nome è case-sensitive.
+- **Catalogo:** Carica catalogo, ricerca nome/tipo, Espandi per membri UDT scalari, Seleziona per lettura, Monitora per sottoscrizione. Array: indice manuale. Ricerca nel livello corrente. STRUCT include UDT e strutture predefinite.
+- **Sottoscrizioni:** creazione, modifica con stesso ID, eliminazione, ultimo valore osservato e timestamp.
+- **Guida MQTT:** esempi richieste, download palette e subflow legacy.
+- **Diagnostica:** JSON corrente, storico e backup/ripristino.
+
+## 3. Protocollo MQTT
+
+Sostituire il prefisso synclogix se personalizzato. Iscriversi a synclogix/response/# prima della richiesta. Richieste non retained; ID univoci (1–64 caratteri ASCII alfanumerici, underscore e trattino). QoS 1 per letture e sottoscrizioni; il nodo Write usa QoS 0 per evitare ritrasmissione QoS 1. Le risposte sono correlate tramite ID, non tramite ordine.
+
+| Topic (dopo il prefisso) | Payload JSON di esempio |
 |---|---|
 | request/read | {"id":"r1","tag":"ExampleTag"} |
 | request/read | {"id":"r2","tags":["ExampleTag","ExampleArray[0]"]} |
 | request/tags | {"id":"r3","offset":0,"limit":100} |
 | request/refresh | {"id":"r4"} |
-| request/write | {"id":"r5"} (always rejected) |
+| request/subscribe | {"id":"r5","subscription_id":"temperature","tag":"Example.Value","interval_ms":5000,"persist":true} |
+| request/list | {"id":"r6"} |
+| request/unsubscribe | {"id":"r7","subscription_id":"temperature"} |
 
-Single response: id, operation, success, tag, value, type, quality, duration_ms, timestamp (UTC), error if applicable. Multi response: results array of per-tag objects, success true only if all succeed. Catalog is paginated. Automatic refresh on unknown root tag, throttled; explicit refresh also throttled. Array count syntax {N} limited to 100. Maximum 20 tags/request. Maximum payload 8 KiB, response 256 KiB, 32 queued requests, minimum interval 1 second. Requests older than 120 seconds in queue expire. Do not treat status as a heartbeat for the PLC; it reports last observed communication, which may be old. No background polling yet.
+Risposta su synclogix/response/ID: id, operation, timestamp UTC, success, quality, tag, value, type, duration_ms se disponibile, error in caso di fallimento. Lettura multipla: results per TAG; success è true solo se tutte le letture riescono. Il catalogo MQTT è paginato.
 
-MQTT status topic: online/offline (retained; last will). Diagnostics topic: JSON, every 10 seconds, non-retained. Ingress provides live status, health and diagnostics JSON via relative links. For initial debug use the add-on Logs; tag values are not logged by default. Write is not implemented. Future versions will document subscriptions, Discovery and Node-RED.
+Limiti: 20 TAG per richiesta, conteggio array {N} fino a 100, richieste MQTT fino a 8 KiB, risposte fino a 256 KiB, coda 32. Scadenza richieste in coda 120 secondi (write 5 secondi). Il refresh automatico/manuale del catalogo è limitato dal cooldown.
 
-Italiano: installa dal repository add-on, imposta IP PLC e credenziali MQTT, avvia manualmente. Sottoscrivi il topic di risposta prima di inviare la richiesta. Prova un solo TAG e confronta con Node-RED. Per il primo test attendi fino a 120 secondi per il caricamento catalogo. Non usare dati non aggiornati per funzioni di sicurezza.
+Topic spontanei:
 
-## Web UI
-Use Ingress from the HA sidebar. Read one tag per line, up to 20. Names are case-sensitive, including UDT members. Load catalog explicitly; search cached root names and click to copy into input. No periodic PLC reads. Web commands share the same bounded queue as MQTT. Diagnostics export omits last tag names and detailed error; review before sharing. Access via Supervisor Ingress only. No write operation.
+- synclogix/status: online/offline retained, con last will.
+- synclogix/diagnostics: JSON ogni 10 secondi, non retained.
+- synclogix/state/ID: valore sottoscrizione, QoS 1, non retained.
 
-Catalog now displays types and array dimensions, with expansion for scalar structures when metadata is available. Array indexing remains manual. Search is local to the current level. STRUCT includes UDTs and built-in structures. MQTT catalog response remains unchanged.
+## 4. Sottoscrizioni persistenti
 
-## Subscriptions (0.2.0)
-Enable polling_enabled in add-on configuration and restart when ready. Add using request/subscribe with {"id":"req1","subscription_id":"temperature","tag":"Example.Value","interval_ms":5000,"publish_on_change":true,"heartbeat_seconds":30,"persist":true}. Response: response/req1; values: state/temperature, QoS 1, non-retained, timestamp and quality. Remove via request/unsubscribe with {"id":"req2","subscription_id":"temperature"}. List via request/list with {"id":"req3"}. If subscription_id omitted, id is used. Intervals best effort: manual requests take priority and can delay polling. Heartbeat means republication on polling opportunity, not independent PLC heartbeat. Consumers must expire stale values and check quality. Up to 32 subscriptions, 20 per batch, minimum interval 5000 ms, no background reads if disabled. /data/subscriptions.json persisted atomically. No automatic entity creation yet. Prior no-polling description applies to 0.1.x only.
+Abilitare polling_enabled e riavviare. Dalla pagina web scegliere ID univoco (es. temperatura_19), TAG esatto, intervallo minimo 5000 ms, heartbeat (default 30 s) e pubblicazione su variazione. I dati sono pubblicati al primo campione, alle variazioni e al successivo ciclo utile dopo l'heartbeat. Se la pubblicazione su variazione è disattivata, pubblica a ogni lettura utile.
 
-## Home Assistant Discovery (0.4.0)
-In the web subscription form enable Create entity, choose sensor or binary_sensor, name and optional device class/unit/state class. Use an existing scalar tag. For MQTT add discovery:{"enabled":true,"component":"sensor","name":"PLC Temperature","device_class":"temperature","unit_of_measurement":"°C","state_class":"measurement"} to subscribe. Binary sensors accept true/false or numeric 0/1 only. Invalid type or bad quality marks entity unavailable. Gateway status and state availability are both required; expire_after is 3 times max(interval,heartbeat)+10 seconds. Values non-retained, discovery retained. Enable polling separately. Edit with same subscription ID. Remove with unsubscribe while broker connected. Discovery deletion is best effort; if broker disconnects during removal, retained config may need manual cleanup. Keep discovery prefix, base topic and client ID unchanged to avoid orphan entities. MQTT broker ACL must allow discovery config publishing and HA status subscription. No safety-critical use. Web last values are observations, not live validity. Write remains unavailable. Node-RED subflows planned for 0.5.0.
+Massimo 32 sottoscrizioni, 20 per gruppo. Le richieste manuali hanno priorità; gli intervalli sono best effort e non garantiti. Senza polling abilitato non ci sono letture cicliche. Le sottoscrizioni persistenti sono salvate in /data/subscriptions.json. Un ID riutilizzato modifica la configurazione precedente.
 
-# SyncLogix Read — Node-RED
+## 5. MQTT Discovery in Home Assistant
 
-Import nodered/synclogix-read.json from the editor menu. It uses standard nodes only. Open the subflow definition and configure the MQTT In and MQTT Out to use the same existing broker configuration, or configure the imported shared broker once (credentials not included). Default host core-mosquitto. Deploy. Drag SyncLogix Read from palette.
+Nella sottoscrizione attivare Crea entità automaticamente. Selezionare sensor oppure binary_sensor. Impostare nome, device class, unità e state class compatibili con il dato reale. Per un BOOL scegliere binary_sensor senza unità o state class. Valori ammessi: booleani oppure numeri 0/1.
 
-TAG nonempty: fixed tag. TAG empty: use msg.topic. Inject a message to trigger a fresh read. BASE_TOPIC defaults to synclogix, must match add-on. TIMEOUT_MS default 15000 (increase for first catalog upload). Output 1 original message with payload = native PLC value; synclogix metadata. Output 2 original message with payload null and synclogix.error. No retry. Max 16 outstanding per instance. Node status: green last successful read with value and latency; yellow waiting/reading; red on error/timeout/broker or gateway offline. Gateway heartbeat uses diagnostics every 10 seconds, stale after 35 seconds. Idle PLC status cannot be guaranteed; a read is needed. MQTT In subscribes to base/#; filter internal messages; shared broker config avoids additional broker connections. Use ACLs. Do not use for protective functions. Test against harmless tags before switching flows. Import and live Node-RED behavior not yet validated. This is the Read milestone; other subflows deferred.
+Esempio sensore di temperatura (solo se il TAG misura effettivamente gradi Celsius): sensor, temperature, °C, measurement. Il dispositivo SyncLogix appare in Impostazioni → Dispositivi e servizi → MQTT.
 
-# SyncLogix Node-RED palette 0.5.1
+La disponibilità dipende da stato gateway, qualità del dato e scadenza. expire_after = 3 × max(intervallo in secondi, heartbeat) + 10 secondi. Discovery è retained, i valori no. Rimozione e aggiornamento richiedono broker connesso; in caso di interruzione possono rimanere configurazioni retained da eliminare manualmente. Le automazioni devono gestire indisponibilità e dati obsoleti.
 
-Install the .tgz from SyncLogix Web UI using Manage palette > Install > upload module, if enabled. Restart Node-RED if requested. If upload is disabled, use npm install /path/to/node-red-contrib-synclogix-0.5.1.tgz from the actual Node-RED user directory in its environment, or the add-on npm_packages option if supported. The package requires the mqtt npm dependency; internet access or a cached dependency is needed. No automatic install from SyncLogix.
+## 6. Palette nativa Node-RED 0.8.0
 
-Drag Read from SyncLogix category. Configure one shared SyncLogix MQTT broker with URL mqtt://core-mosquitto:1883 for HA Mosquitto, or your actual broker URL. Enter MQTT credentials. Use the same base topic as gateway. Wait for live diagnostics (every 10s). Fixed TAG or empty to use msg.topic. Output 1 value, output 2 error. Green last read, yellow waiting, red failure. No background PLC polling from node. Do not use for protective functions. Native module and upload workflow not yet validated on target Node-RED. Updates: upload newer .tgz, or reinstall with npm; keep same node types. No npm registry publication.
+Dalla pagina web SyncLogix → Guida MQTT → Node-RED scaricare node-red-contrib-synclogix-0.8.0.tgz. Nel gestore palette di Node-RED selezionare Installa → Upload module tgz file → scegliere il file → Upload. Riavviare Node-RED se richiesto. Per aggiornare, installare il nuovo pacchetto con lo stesso nome; conservare i flow e le credenziali. Il pacchetto non è pubblicato sul registry npm e richiede la dipendenza mqtt installabile nell'ambiente Node-RED.
 
-## 0.8.0 combined milestones
-Palette Read, Multi Read, Subscribe, Status, Write. Write disabled by default; exact allowlist, scalar type precheck, explicit confirmation, five-second queue expiry, two-second rate limit, in-memory duplicate detection, no application retry. Broker ACL and trusted publishers required; never use for safety-critical or actuator tags during testing. A failed or timed-out write may have executed; independently verify. Diagnostic history: 1440 minute samples persisted, counters reset on restart. Backup exports subscriptions and non-secret settings; restore replaces subscriptions only, settings manually restored via HA configuration. Credentials and write permissions excluded. Discovery cleanup best effort. Node-RED Subscribe creates persistent gateway subscriptions on inject, unsubscribe explicitly; output includes acknowledgment and subsequent states. Multi Read accepts array in msg.payload or fixed comma-separated tags; partial failures go to error output. Status emits diagnostics and supports inject. Palette update manual, same broker config and Read node type. Hardware tests pending.
+Configurare un broker SyncLogix condiviso: URL mqtt://core-mosquitto:1883 (o proprio broker), credenziali, base topic uguale all'add-on. Attendere la diagnostica prima di inviare richieste.
+
+| Nodo | Ingresso | Prima uscita |
+|---|---|---|
+| Read | TAG fisso o msg.topic | Valore PLC in msg.payload |
+| Multi Read | TAG separati da virgola/riga o array di TAG in msg.payload | Array results |
+| Subscribe | ID, TAG fisso o msg.topic, intervallo; Inject per attivare | Conferma sottoscrizione e poi valori |
+| Status | Automatico ogni 10 s o Inject per ultimo dato disponibile | JSON diagnostico |
+| Write | TAG fisso o msg.topic, valore scalare in msg.payload, msg.confirm boolean true | Valore richiesto, se confermato dal driver |
+
+Per Multi Read con indici multidimensionali usare array di stringhe in msg.payload, non il separatore virgola. I fallimenti parziali passano alla seconda uscita; questa versione non conserva tutti i risultati parziali nell'errore del nodo. Per Subscribe impostare msg.action = "unsubscribe" per rimuovere la sottoscrizione; il semplice redeploy non la elimina. Il nodo Subscribe non crea Discovery automaticamente; configurarlo dalla web UI se necessario.
+
+Seconda uscita: errore, payload null e msg.synclogix.error (anche per errori di comunicazione). Read aggiunge metadati in msg.synclogix. Il colore dinamico è quello dell'indicatore sotto il nodo: verde ultima operazione riuscita, giallo attesa, rosso errore/offline. Timeout predefinito 15000 ms, massimo 16 richieste pendenti per nodo e 32 per broker. La diagnostica assente per 35 s dopo connessione valida indica gateway non aggiornato. Un nodo inattivo non verifica continuamente il PLC.
+
+## 7. Write: protezioni e collaudo
+
+Write è disabilitato di default. La lista write_allowlist autorizza soltanto i nomi esatti, rispettando le maiuscole; nessuna wildcard o autorizzazione automatica dei membri UDT. Le scritture con indici array, conteggi array o scope Program: sono escluse dalla versione corrente. La scrittura di bit numerici deve ancora essere collaudata.
+
+Prima di qualsiasi prova verificare che la variabile sia interna, dedicata ai test e non collegata ad attuatori, uscite fisiche, interblocchi o protezioni. Solo allora configurare write_enabled e write_allowlist per quella variabile di prova. Richiesta esplicita msg.confirm = true (booleano, non stringa). Il driver legge il TAG prima di scrivere e verifica tipo e intervallo. Nessun arrotondamento automatico, nessun retry applicativo. Frequenza massima teorica una scrittura ogni 2 s; controllo ID duplicati in memoria (ultimi 4096 ID registrati, non persistente).
+
+| Tipo PLC | Valori ammessi |
+|---|---|
+| BOOL | true / false, non 0 / 1 |
+| SINT | intero -128…127 |
+| INT | intero -32768…32767 |
+| DINT | intero -2147483648…2147483647 |
+| LINT | intero signed 64 bit; attenzione alla precisione JavaScript (2^53-1) |
+| REAL | numero finito entro circa ±3,402823466e38 |
+
+STRING, strutture intere e altri tipi non supportati in scrittura. JavaScript serializza 12.0 come 12; 12.75 non è ammesso per INT/DINT. Il successo indica conferma del driver, non read-back indipendente. Timeout o mancata conferma non dimostrano che il comando non sia stato eseguito: verificare separatamente e non ripetere automaticamente.
+
+### Errori Write e diagnosi
+
+Configurare Debug sulla seconda uscita come complete msg object. Espandere msg.synclogix.error.code; la dicitura Write rejected sotto il nodo è generica nella 0.8.0.
+
+| Codice/messaggio | Causa |
+|---|---|
+| msg.confirm must be true | Conferma booleana assente |
+| WRITE_DISABLED | Write disattivato |
+| TAG_NOT_ALLOWED | Nome non autorizzato o sintassi esclusa |
+| CONFIRM_REQUIRED | Conferma mancante lato gateway |
+| INVALID_SCALAR | Valore non booleano/numerico finito |
+| TYPE_CHECK_FAILED | Lettura preliminare fallita, tipo non supportato, incompatibilità o fuori range |
+| WRITE_RATE_LIMIT | Scritture troppo vicine |
+| DUPLICATE_WRITE | ID già registrato |
+| REQUEST_EXPIRED | Richiesta scaduta in coda |
+| WRITE_UNCONFIRMED | Esito non confermato |
+| TIMEOUT / PLC_ERROR / OFFLINE | Verificare gateway, broker e collegamento PLC |
+
+Il controllo del tipo dettagliato e il read-back automatico non sono ancora implementati.
+
+## 8. Advanced Diagnostics
+
+La diagnostica è pensata per i test prolungati. I contatori sono per sessione; la latenza è l'ultima lettura misurata, non la media né il massimo. Lo stato PLC descrive l'ultima operazione osservata e può essere vecchio.
+
+| Campo | Significato |
+|---|---|
+| plc_state | not_tested, connecting, session_open, read_ok, partial_read, read_failed, error |
+| mqtt_connected | Stato connessione broker |
+| reads_ok / reads_failed | Letture riuscite/fallite |
+| writes_ok / writes_failed | Scritture riuscite/fallite; non tutte le richieste rifiutate prima dell'esecuzione sono incluse |
+| rejected | Richieste rifiutate |
+| reconnects | Aperture sessione PLC, inclusa la prima |
+| mqtt_disconnects | Disconnessioni MQTT osservate |
+| last_success | Ultima lettura riuscita |
+| last_latency_ms | Ultima latenza lettura CIP |
+| queue_depth | Richieste in coda |
+| tag_count | TAG principali nel catalogo |
+| worker_age_seconds | Età ultimo aggiornamento worker |
+| active_subscriptions / discovery_entities | Configurazioni presenti, non prova di attività effettiva |
+| polling_enabled / write_enabled | Funzioni abilitate |
+| uptime_seconds | Durata sessione applicazione |
+
+Storico: campione circa ogni minuto, fino a 1440 campioni, salvati in /data/diagnostics-history.json e conservati dopo riavvio. Esportazione JSON dalla web UI. Non contiene tutte le singole transazioni, né un grafico storico integrato. Per confrontare contatori dopo riavvio usare uptime e timestamp. Il report corrente esportato omette ultimo errore dettagliato e nomi ultimi TAG; controllare comunque prima di condividerlo.
+
+## 9. Backup e ripristino
+
+Dalla sezione Storico e backup scaricare il file JSON. Include sottoscrizioni, Discovery e impostazioni non segrete come riferimento. Il ripristino richiede conferma e broker connesso, sostituisce tutte le sottoscrizioni, le rende persistenti e ripubblica Discovery. Non modifica automaticamente le opzioni del Supervisor. Credenziali MQTT e autorizzazioni Write sono escluse: reinserire manualmente le impostazioni necessarie. Non contiene flow Node-RED, dati PLC o storico diagnostico (esportabile separatamente). Conservare il file localmente: contiene nomi TAG e informazioni di rete. Per un backup completo usare anche il backup nativo Home Assistant e quello di Node-RED.
+
+## 10. Checklist collaudo
+
+- Verificare versione applicazione/palette, icona e accesso Ingress.
+- Caricare catalogo, espandere UDT, leggere uno e più TAG noti.
+- Verificare Read fisso e dinamico, Multi Read e seconda uscita con TAG inesistente.
+- Creare sottoscrizione, controllare aggiornamenti, modificare intervallo e verificare persistenza dopo riavvio.
+- Creare sensor e binary_sensor Discovery; verificare disponibilità dopo arresto/ripartenza del solo SyncLogix.
+- Verificare Status, rosso offline e recupero alla successiva lettura.
+- Esportare backup, ripristinare in ambiente di prova, verificare elenco e Discovery.
+- Esportare diagnostica e storico, controllare errori e latenza per più giorni.
+- Write: solo variabili interne dedicate, verificare rifiuto con Write disattivato, mancata autorizzazione e tipi incompatibili prima di qualsiasi test positivo. Dopo il test disabilitare Write.
+
+Non interrompere PLC, broker o automazioni di produzione per effettuare prove di guasto. Non usare SyncLogix per funzioni di sicurezza.
+
+## Supporto
+
+Repository: https://github.com/djlover/SyncLogix
+In caso di errore raccogliere versione, registro add-on, JSON diagnostico, messaggio completo della seconda uscita Node-RED e orario del test. Non condividere credenziali.
