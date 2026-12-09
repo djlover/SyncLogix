@@ -1,6 +1,6 @@
 {
   "name": "node-red-contrib-synclogix",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "SyncLogix MQTT read gateway for Node-RED",
   "license": "MIT",
   "keywords": [

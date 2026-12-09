@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2 — dashboard e guida
+Dashboard raggruppata in Server/MQTT, PLC/EtherNet/IP, Home Assistant e Scrittura controllata, con colori e icone SVG locali. Stato PLC riferito all'ultima operazione; numero entità Discovery indica configurazioni, non disponibilità reale HA. La guida MQTT e le istruzioni Node-RED sono nella scheda Documentazione dell'add-on; nella web UI rimane il download della palette e gli helper operativi espandibili. Nessuna modifica al motore CIP, polling o runtime palette.
+
+
 ## 0.9.1 — interfaccia compatta
 Sottoscrizioni in tabella ordinata per ID con filtro, una riga per elemento, orario locale HH:mm:ss e timestamp completo al passaggio del mouse, qualità dell'ultima lettura, pulsanti Modifica/Elimina affiancati. Su schermi stretti scorrimento orizzontale. Editor, helper MQTT, risposta JSON, guida dettagliata, registro errori e whitelist espandibili. Grafici affiancati quando lo spazio lo consente. Messaggi operativi vicino alle azioni. Nessuna modifica al motore CIP, polling, protezioni Write o runtime palette.
 

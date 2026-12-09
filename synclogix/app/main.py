@@ -24,7 +24,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -505,10 +505,10 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_read_tags", None)
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
-        elif path.endswith("/node-red-contrib-synclogix-0.9.1.tgz"):
-            self.send_data(Path("/app/node-red-contrib-synclogix-0.9.1.tgz").read_bytes(),
+        elif path.endswith("/node-red-contrib-synclogix-0.9.2.tgz"):
+            self.send_data(Path("/app/node-red-contrib-synclogix-0.9.2.tgz").read_bytes(),
                            content_type="application/gzip", download=True,
-                           filename="node-red-contrib-synclogix-0.9.1.tgz")
+                           filename="node-red-contrib-synclogix-0.9.2.tgz")
         elif path.endswith("/events"):
             with event_lock:
                 self.send_data(list(error_events))
