@@ -1,4 +1,4 @@
-# SyncLogix 0.4.0
+# SyncLogix 0.5.0
 
 Configure plc_path as the PLC IP or a pycomm3 route (e.g. 192.0.2.10/0; example only). Standard Forward Open (500 bytes) for legacy controllers. Configure an authenticated broker account. The gateway connects to PLC only on demand; first read loads the catalog and may take longer than subsequent reads. Configure init_program_tags=false if initial upload is too costly.
 
@@ -28,3 +28,9 @@ Enable polling_enabled in add-on configuration and restart when ready. Add using
 
 ## Home Assistant Discovery (0.4.0)
 In the web subscription form enable Create entity, choose sensor or binary_sensor, name and optional device class/unit/state class. Use an existing scalar tag. For MQTT add discovery:{"enabled":true,"component":"sensor","name":"PLC Temperature","device_class":"temperature","unit_of_measurement":"°C","state_class":"measurement"} to subscribe. Binary sensors accept true/false or numeric 0/1 only. Invalid type or bad quality marks entity unavailable. Gateway status and state availability are both required; expire_after is 3 times max(interval,heartbeat)+10 seconds. Values non-retained, discovery retained. Enable polling separately. Edit with same subscription ID. Remove with unsubscribe while broker connected. Discovery deletion is best effort; if broker disconnects during removal, retained config may need manual cleanup. Keep discovery prefix, base topic and client ID unchanged to avoid orphan entities. MQTT broker ACL must allow discovery config publishing and HA status subscription. No safety-critical use. Web last values are observations, not live validity. Write remains unavailable. Node-RED subflows planned for 0.5.0.
+
+# SyncLogix Read — Node-RED
+
+Import nodered/synclogix-read.json from the editor menu. It uses standard nodes only. Open the subflow definition and configure the MQTT In and MQTT Out to use the same existing broker configuration, or configure the imported shared broker once (credentials not included). Default host core-mosquitto. Deploy. Drag SyncLogix Read from palette.
+
+TAG nonempty: fixed tag. TAG empty: use msg.topic. Inject a message to trigger a fresh read. BASE_TOPIC defaults to synclogix, must match add-on. TIMEOUT_MS default 15000 (increase for first catalog upload). Output 1 original message with payload = native PLC value; synclogix metadata. Output 2 original message with payload null and synclogix.error. No retry. Max 16 outstanding per instance. Node status: green last successful read with value and latency; yellow waiting/reading; red on error/timeout/broker or gateway offline. Gateway heartbeat uses diagnostics every 10 seconds, stale after 35 seconds. Idle PLC status cannot be guaranteed; a read is needed. MQTT In subscribes to base/#; filter internal messages; shared broker config avoids additional broker connections. Use ACLs. Do not use for protective functions. Test against harmless tags before switching flows. Import and live Node-RED behavior not yet validated. This is the Read milestone; other subflows deferred.

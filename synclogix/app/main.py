@@ -20,7 +20,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -421,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_read_tags", None)
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
+        elif path.endswith("/nodered-read.json"):
+            self.send_data(Path("/app/nodered-read.json").read_bytes(), content_type="application/json")
         elif path.endswith("/subscriptions"):
             with state_lock:
                 live = dict(state_cache)

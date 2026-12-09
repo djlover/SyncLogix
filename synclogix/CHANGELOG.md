@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+Node-RED Read subflow, fixed TAG or msg.topic, correlation, timeout, visual status, shared MQTT broker, error output, Ingress download. Other subflows deferred. No PLC driver changes or writes.
+
+
 ## 0.4.0
 Combined 0.3/0.4 milestone: MQTT Discovery for sensors and binary sensors, availability and expiry, persistent discovery metadata, reannouncement on broker/HA reconnect, web subscription editing, catalog-to-subscription shortcut, live last observed values, expanded offline guide. Write remains unavailable. No PLC driver changes. Physical integration testing pending.
 

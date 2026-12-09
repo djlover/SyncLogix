@@ -1,0 +1,257 @@
+[
+  {
+    "id": "5c51061000000001",
+    "type": "subflow",
+    "name": "SyncLogix Read",
+    "info": "Read-only. Set TAG for fixed mode; leave blank to read msg.topic. Output 1: PLC value in payload. Output 2: null payload and synclogix.error. Configure shared MQTT broker after import. Status: yellow waiting, green successful read, red failure/offline. Gateway diagnostics every 10 s; no idle PLC probe.",
+    "category": "SyncLogix",
+    "in": [
+      {
+        "x": 60,
+        "y": 80,
+        "wires": [
+          {
+            "id": "5c51061000000010"
+          }
+        ]
+      }
+    ],
+    "out": [
+      {
+        "x": 720,
+        "y": 60,
+        "wires": [
+          {
+            "id": "5c51061000000002",
+            "port": 0
+          }
+        ]
+      },
+      {
+        "x": 720,
+        "y": 100,
+        "wires": [
+          {
+            "id": "5c51061000000002",
+            "port": 1
+          }
+        ]
+      }
+    ],
+    "status": {
+      "x": 720,
+      "y": 200,
+      "wires": [
+        {
+          "id": "5c51061000000002",
+          "port": 3
+        }
+      ]
+    },
+    "env": [
+      {
+        "name": "TAG",
+        "type": "str",
+        "value": "",
+        "ui": {
+          "icon": "font-awesome/fa-tag",
+          "label": {
+            "en-US": "PLC TAG (empty = msg.topic)"
+          },
+          "type": "input",
+          "opts": {
+            "types": [
+              "str"
+            ]
+          }
+        }
+      },
+      {
+        "name": "BASE_TOPIC",
+        "type": "str",
+        "value": "synclogix"
+      },
+      {
+        "name": "TIMEOUT_MS",
+        "type": "num",
+        "value": "15000"
+      }
+    ],
+    "meta": {},
+    "color": "#68b6d2",
+    "icon": "font-awesome/fa-microchip"
+  },
+  {
+    "id": "5c51061000000002",
+    "type": "function",
+    "z": "5c51061000000001",
+    "name": "Request / correlation / diagnostics",
+    "func": "const now=Date.now();\nconst base=String(env.get(\"BASE_TOPIC\")||\"synclogix\").replace(/^\\/+|\\/+$/g,\"\");\nconst p=context.get(\"pending\")||{};\nlet state=context.get(\"connection\")||{mqtt:false,gateway:\"unknown\",last:0};\nfunction status(fill,text){node.send([null,null,null,{payload:{fill,shape:fill===\"green\"?\"dot\":\"ring\",text:String(text).slice(0,80)}}]);}\nfunction error(original,tag,code,message){original.payload=null;original.synclogix={success:false,quality:\"bad\",tag,error:{code,message}};node.send([null,original,null,null]);status(\"red\",message);}\nfunction flush(code,message){for(const id of Object.keys(p)){const r=p[id];delete p[id];error(r.original,r.tag,code,message);}}\nfunction save(){context.set(\"pending\",p);context.set(\"connection\",state);}\nif(msg._sl_internal===\"broker\"){\n    const s=msg.status||{};\n    state.mqtt=s.fill===\"green\";\n    if(!state.mqtt){state.gateway=\"unknown\";flush(\"MQTT_OFFLINE\",\"MQTT disconnected\");status(\"red\",\"MQTT disconnected\");}\n    else if(state.gateway!==\"online\")status(\"yellow\",\"MQTT connected; waiting gateway\");\n    save();return null;\n}\nif(msg._sl_internal===\"tick\"){\n    for(const id of Object.keys(p)){if(now>=p[id].deadline){const r=p[id];delete p[id];error(r.original,r.tag,\"TIMEOUT\",\"SyncLogix timeout\");}}\n    if(state.mqtt && state.gateway===\"online\" && state.last && now-state.last>35000){state.gateway=\"stale\";flush(\"GATEWAY_STALE\",\"Gateway heartbeat missing\");status(\"red\",\"Gateway heartbeat missing\");}\n    save();return null;\n}\nif(msg._sl_internal===\"mqtt\"){\n    if(msg.topic===base+\"/status\"){\n        const s=String(msg.payload);\n        state.gateway=s===\"online\"?\"online\":\"offline\";state.last=now;\n        if(state.gateway===\"offline\"){flush(\"GATEWAY_OFFLINE\",\"SyncLogix offline\");status(\"red\",\"SyncLogix offline\");}\n        else {state.mqtt=true;status(\"yellow\",\"Gateway online; waiting read\");}\n        save();return null;\n    }\n    let body=msg.payload;\n    try{if(typeof body===\"string\"||Buffer.isBuffer(body))body=JSON.parse(body.toString());}catch(e){return null;}\n    if(msg.topic===base+\"/diagnostics\"){\n        if(body && typeof body===\"object\" && body.version){const was=state.gateway;state.mqtt=true;state.gateway=\"online\";state.last=now;if(was!==\"online\")status(\"yellow\",\"Gateway online; waiting read\");}\n        save();return null;\n    }\n    if(!body||typeof body!==\"object\"||!body.id||msg.topic!==base+\"/response/\"+body.id||!Object.prototype.hasOwnProperty.call(p,body.id))return null;\n    const r=p[body.id];delete p[body.id];save();\n    if(now>=r.deadline){error(r.original,r.tag,\"TIMEOUT\",\"SyncLogix timeout\");return null;}\n    if(body.success!==true||body.quality!==\"good\"||body.tag!==r.tag){error(r.original,r.tag,body.error?.code||\"BAD_RESPONSE\",body.error?.message||\"Read failed\");return null;}\n    const original=r.original;original.payload=body.value;original.synclogix={id:body.id,tag:body.tag,datatype:body.type,quality:body.quality,success:true,duration_ms:body.duration_ms,timestamp:body.timestamp};\n    status(\"green\",String(typeof body.value===\"object\"?JSON.stringify(body.value):body.value).slice(0,45)+\" · \"+(body.duration_ms??\"?\")+\" ms\");\n    node.send([original,null,null,null]);return null;\n}\nconst fixed=String(env.get(\"TAG\")||\"\").trim();\nconst tag=fixed||(typeof msg.topic===\"string\"?msg.topic.trim():\"\");\nif(!tag||tag.length>160){error(msg,tag,\"BAD_TAG\",\"Set TAG or msg.topic\");return null;}\nif(!state.mqtt||state.gateway===\"offline\"||state.gateway===\"stale\"){error(msg,tag,\"OFFLINE\",\"MQTT or SyncLogix offline\");return null;}\nif(Object.keys(p).length>=16){error(msg,tag,\"QUEUE_FULL\",\"Node pending limit\");return null;}\nconst timeout=Math.min(120000,Math.max(1000,Number(env.get(\"TIMEOUT_MS\"))||15000));\nconst id=\"nr_\"+node.id.replace(/[^A-Za-z0-9_-]/g,\"\").slice(0,20)+\"_\"+now.toString(36)+\"_\"+Math.random().toString(36).slice(2,12);\np[id]={original:msg,tag,deadline:now+timeout};save();\nstatus(\"yellow\",\"Reading \"+tag);\nreturn [null,null,{topic:base+\"/request/read\",payload:JSON.stringify({id,tag}),qos:1,retain:false},null];",
+    "outputs": 4,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "context.set('pending',{}); context.set('connection',{mqtt:false,gateway:'unknown',last:0});",
+    "finalize": "context.set('pending',{});",
+    "libs": [],
+    "x": 400,
+    "y": 100,
+    "wires": [
+      [],
+      [],
+      [
+        "5c51061000000003"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "5c51061000000010",
+    "type": "function",
+    "z": "5c51061000000001",
+    "name": "Public input",
+    "func": "delete msg._sl_internal;return msg;",
+    "outputs": 1,
+    "x": 170,
+    "y": 80,
+    "wires": [
+      [
+        "5c51061000000002"
+      ]
+    ]
+  },
+  {
+    "id": "5c51061000000003",
+    "type": "mqtt out",
+    "z": "5c51061000000001",
+    "name": "Shared MQTT request",
+    "topic": "",
+    "qos": "1",
+    "retain": "false",
+    "respTopic": "",
+    "contentType": "",
+    "userProps": "",
+    "correl": "",
+    "expiry": "",
+    "broker": "5c51061000000008",
+    "x": 670,
+    "y": 150,
+    "wires": []
+  },
+  {
+    "id": "5c51061000000004",
+    "type": "mqtt in",
+    "z": "5c51061000000001",
+    "name": "SyncLogix messages",
+    "topic": "${BASE_TOPIC}/#",
+    "qos": "1",
+    "datatype": "auto-detect",
+    "broker": "5c51061000000008",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 130,
+    "y": 160,
+    "wires": [
+      [
+        "5c51061000000006"
+      ]
+    ]
+  },
+  {
+    "id": "5c51061000000006",
+    "type": "function",
+    "z": "5c51061000000001",
+    "name": "Mark MQTT input",
+    "func": "msg._sl_internal='mqtt'; return msg;",
+    "outputs": 1,
+    "x": 190,
+    "y": 210,
+    "wires": [
+      [
+        "5c51061000000002"
+      ]
+    ]
+  },
+  {
+    "id": "5c51061000000005",
+    "type": "status",
+    "z": "5c51061000000001",
+    "name": "MQTT status",
+    "scope": [
+      "5c51061000000004"
+    ],
+    "x": 100,
+    "y": 260,
+    "wires": [
+      [
+        "5c51061000000007"
+      ]
+    ]
+  },
+  {
+    "id": "5c51061000000007",
+    "type": "function",
+    "z": "5c51061000000001",
+    "name": "Mark broker status",
+    "func": "msg._sl_internal='broker';return msg;",
+    "outputs": 1,
+    "x": 280,
+    "y": 260,
+    "wires": [
+      [
+        "5c51061000000002"
+      ]
+    ]
+  },
+  {
+    "id": "5c51061000000009",
+    "type": "inject",
+    "z": "5c51061000000001",
+    "name": "Timeout check",
+    "props": [
+      {
+        "p": "_sl_internal",
+        "v": "tick",
+        "vt": "str"
+      }
+    ],
+    "repeat": "1",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 1,
+    "topic": "",
+    "x": 130,
+    "y": 320,
+    "wires": [
+      [
+        "5c51061000000002"
+      ]
+    ]
+  },
+  {
+    "id": "5c51061000000008",
+    "type": "mqtt-broker",
+    "name": "SyncLogix MQTT - configure or select existing",
+    "broker": "core-mosquitto",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "30",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthPayload": "",
+    "closeTopic": "",
+    "closeQos": "0",
+    "closePayload": "",
+    "willTopic": "",
+    "willQos": "0",
+    "willPayload": "",
+    "userProps": "",
+    "sessionExpiry": ""
+  }
+]
