@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs
 from webui import HTML
 from catalog import build_catalog
 from subscriptions import Subscriptions
+from advanced import validate_write, check_type, restore_items, History
 from discovery import config_topic, config_payload
 from pathlib import Path
 from importlib.metadata import version
@@ -20,7 +21,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.5.1"
+VERSION = "0.8.0"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -36,7 +37,7 @@ stop = threading.Event()
 connected = threading.Event()
 stats_lock = threading.Lock()
 started = time.monotonic()
-stats = dict(plc_state="not_tested", mqtt_connected=False, reads_ok=0, reads_failed=0,
+stats = dict(writes_ok=0,writes_failed=0,mqtt_disconnects=0,plc_state="not_tested", mqtt_connected=False, reads_ok=0, reads_failed=0,
              rejected=0, reconnects=0, tag_count=0, last_success=None, last_error=None,
              last_latency_ms=None, model=None, firmware=None, worker_tick=started)
 web_results = OrderedDict()
@@ -54,6 +55,10 @@ state_lock = threading.Lock()
 plc = None
 last_refresh = -1e9
 next_connect = 0.0
+history = History('/data/diagnostics-history.json')
+history_lock = threading.Lock()
+write_seen = OrderedDict()
+write_last = 0.0
 
 def update(**kw):
     with stats_lock:
@@ -69,7 +74,7 @@ def snapshot():
     result["worker_age_seconds"] = round(time.monotonic() - result.pop("worker_tick"), 1)
     result.update(discovery_entities=sum(bool(x.get("discovery")) for x in subscription_view), version=VERSION, pycomm3=version("pycomm3"), paho_mqtt=version("paho-mqtt"),
                   uptime_seconds=int(time.monotonic()-started), queue_depth=jobs.qsize(),
-                  write_enabled=False, polling_enabled=poll_enabled, active_subscriptions=len(subscription_view), timestamp=stamp())
+                  write_enabled=cfg.get('write_enabled',False), polling_enabled=poll_enabled, active_subscriptions=len(subscription_view), timestamp=stamp())
     return result
 
 def publish(topic, data, retain=False):
@@ -133,6 +138,7 @@ def on_connect(c, userdata, flags, reason, properties):
 def on_disconnect(c, userdata, flags, reason, properties):
     connected.clear()
     update(mqtt_connected=False)
+    count("mqtt_disconnects")
     log.warning("MQTT disconnected: %s", reason)
 
 def on_message(c, userdata, message):
@@ -149,9 +155,9 @@ def on_message(c, userdata, message):
         return
     if message.retain:
         reject(req, op, "RETAINED_REQUEST", "Retained requests are not accepted")
-    elif op == "write":
-        reject(req, op, "WRITE_DISABLED", "PLC writes are not implemented")
-    elif op not in ("read", "tags", "refresh", "subscribe", "unsubscribe", "list"):
+    elif op == "write" and not cfg.get("write_enabled",False):
+        reject(req, op, "WRITE_DISABLED", "PLC writes disabled")
+    elif op not in ("read", "tags", "refresh", "subscribe", "unsubscribe", "list", "write"):
         reject(req, op, "UNKNOWN_OPERATION", "Unsupported operation")
     else:
         try:
@@ -218,7 +224,56 @@ def root_tag(tag):
     return re.split(r"[\[.{]", tag, maxsplit=1)[0]
 
 def process(op, req):
-    global subscription_view
+    global subscription_view, write_last
+    if op == "restore":
+        try:
+            if req.get("_web") is not True or req.get("confirm") is not True:
+                raise ValueError("Confirmation required")
+            new = restore_items(req.get("backup"))
+            if not connected.is_set():
+                raise ValueError("MQTT must be connected")
+            old = dict(subscriptions.items)
+            subscriptions.save(new)
+            subscriptions.items = new
+            subscriptions.runtime = {sid:dict(due=0,last=None,sent=0) for sid in new}
+            subscription_view = tuple(new.values())
+            with state_lock:
+                state_cache.clear()
+            for item in old.values():
+                clear_discovery(item)
+            for item in new.values():
+                announce(item)
+            reply(req,op,success=True,count=len(new))
+        except (ValueError,OSError) as exc:
+            reject(req,op,"RESTORE_FAILED",str(exc) if isinstance(exc,ValueError) else "Persistence failed")
+        return
+    if op == "write":
+        try:
+            tag,value = validate_write(req,cfg)
+            if time.monotonic()-write_last < 2:
+                raise ValueError("WRITE_RATE_LIMIT")
+            if req["id"] in write_seen:
+                raise ValueError("DUPLICATE_WRITE")
+            # Only exact configured scalar tags; no retries or arbitrary paths.
+            driver = ensure_plc()
+            before = driver.read(tag)
+            if not before or not check_type(before.type,value):
+                raise ValueError("TYPE_CHECK_FAILED")
+            write_seen[req["id"]] = True
+            if len(write_seen)>4096:
+                write_seen.popitem(last=False)
+            write_last = time.monotonic()
+            result = driver.write((tag,value))
+            if not result:
+                count("writes_failed")
+                reply(req,op,success=False,quality="bad",tag=tag,error={"code":"WRITE_UNCONFIRMED","message":"Write not confirmed; verify PLC independently"})
+                return
+            count("writes_ok")
+            reply(req,op,success=True,quality="good",tag=tag,value=value,type=before.type)
+        except ValueError as exc:
+            count("writes_failed")
+            reject(req,op,str(exc),"Write rejected")
+        return
     if op in ("subscribe", "unsubscribe", "list"):
         try:
             if op == "subscribe":
@@ -368,7 +423,7 @@ def worker():
                 stop.wait(cfg['min_request_interval_ms']/1000)
             continue
         try:
-            if time.monotonic()-queued > 120 or (not req.get("_web") and not connected.is_set()):
+            if time.monotonic()-queued > (5 if op=="write" else 120) or (not req.get("_web") and not connected.is_set()):
                 reject(req, op, "REQUEST_EXPIRED", "Request expired or MQTT disconnected")
             else:
                 process(op, req)
@@ -377,6 +432,8 @@ def worker():
             log.warning("PLC operation failed: %s", type(exc).__name__)
             if op == "read":
                 count("reads_failed")
+            elif op == "write":
+                count("writes_failed")
             update(plc_state="error", last_error=type(exc).__name__)
             close_plc()
             next_connect = time.monotonic()+cfg["reconnect_delay_seconds"]
@@ -421,10 +478,17 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_read_tags", None)
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
-        elif path.endswith("/node-red-contrib-synclogix-0.5.1.tgz"):
-            self.send_data(Path("/app/node-red-contrib-synclogix-0.5.1.tgz").read_bytes(),
+        elif path.endswith("/node-red-contrib-synclogix-0.8.0.tgz"):
+            self.send_data(Path("/app/node-red-contrib-synclogix-0.8.0.tgz").read_bytes(),
                            content_type="application/gzip", download=True,
-                           filename="node-red-contrib-synclogix-0.5.1.tgz")
+                           filename="node-red-contrib-synclogix-0.8.0.tgz")
+        elif path.endswith("/history"):
+            with history_lock:
+                self.send_data(list(history.rows),download=True,filename="synclogix-history.json")
+        elif path.endswith("/backup"):
+            self.send_data({"schema":1,"version":VERSION,"subscriptions":list(subscription_view),
+                "settings":{k:v for k,v in cfg.items() if k not in ("mqtt_password","mqtt_username","write_enabled","write_allowlist")}},
+                download=True,filename="synclogix-backup.json")
         elif path.endswith("/nodered-read.json"):
             self.send_data(Path("/app/nodered-read.json").read_bytes(), content_type="application/json")
         elif path.endswith("/subscriptions"):
@@ -432,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
                 live = dict(state_cache)
             self.send_data({"polling_enabled":poll_enabled,"subscriptions":list(subscription_view),"live":live})
         elif path.endswith("/settings"):
-            self.send_data({"base_topic":base,"write_enabled":False,"discovery_prefix":discovery_prefix,"polling_enabled":poll_enabled})
+            self.send_data({"base_topic":base,"write_enabled":cfg.get("write_enabled",False),"discovery_prefix":discovery_prefix,"polling_enabled":poll_enabled})
         elif path.endswith("/catalog"):
             args = parse_qs(parsed.query)
             q = args.get("q", [""])[0][:160].casefold()
@@ -464,13 +528,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length","0"))
-            if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
+            if not 0 < length <= 65536 or self.headers.get_content_type() != "application/json":
                 raise ValueError("Invalid request size or content type")
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Expected object")
             op = req.pop("operation", "read")
-            if op not in ("read","tags","refresh","subscribe","unsubscribe","list"):
+            if op not in ("read","tags","refresh","subscribe","unsubscribe","list","restore"):
                 raise ValueError("Unsupported operation")
             if op == "read":
                 read_tags(req)
@@ -520,10 +584,19 @@ t = threading.Thread(target=worker, daemon=True)
 t.start()
 client.connect_async(cfg["mqtt_host"], cfg["mqtt_port"], keepalive=30)
 client.loop_start()
-log.info("SyncLogix %s started in read-only mode", VERSION)
+log.info("SyncLogix %s started; write enabled=%s", VERSION,cfg.get("write_enabled",False))
 try:
+    last_sample=0
     while not stop.wait(10):
-        publish(base + "/diagnostics", snapshot())
+        s=snapshot()
+        publish(base + "/diagnostics",s)
+        if time.monotonic()-last_sample>=60:
+            last_sample=time.monotonic()
+            try:
+                with history_lock:
+                    history.add(s)
+            except OSError:
+                log.warning("Diagnostic history save failed")
 finally:
     if connected.is_set():
         try:
