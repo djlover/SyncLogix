@@ -1,4 +1,4 @@
-# SyncLogix 0.1.1
+# SyncLogix 0.1.2
 
 Configure plc_path as the PLC IP or a pycomm3 route (e.g. 192.0.2.10/0; example only). Standard Forward Open (500 bytes) for legacy controllers. Configure an authenticated broker account. The gateway connects to PLC only on demand; first read loads the catalog and may take longer than subsequent reads. Configure init_program_tags=false if initial upload is too costly.
 
@@ -20,3 +20,5 @@ Italiano: installa dal repository add-on, imposta IP PLC e credenziali MQTT, avv
 
 ## Web UI
 Use Ingress from the HA sidebar. Read one tag per line, up to 20. Names are case-sensitive, including UDT members. Load catalog explicitly; search cached root names and click to copy into input. No periodic PLC reads. Web commands share the same bounded queue as MQTT. Diagnostics export omits last tag names and detailed error; review before sharing. Access via Supervisor Ingress only. No write operation.
+
+Catalog now displays types and array dimensions, with expansion for scalar structures when metadata is available. Array indexing remains manual. Search is local to the current level. STRUCT includes UDTs and built-in structures. MQTT catalog response remains unchanged.

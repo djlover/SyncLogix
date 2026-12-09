@@ -10,6 +10,7 @@ from uuid import uuid4
 from collections import OrderedDict
 from urllib.parse import urlsplit, parse_qs
 from webui import HTML
+from catalog import build_catalog
 from pathlib import Path
 from importlib.metadata import version
 
@@ -17,7 +18,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -38,7 +39,7 @@ stats = dict(plc_state="not_tested", mqtt_connected=False, reads_ok=0, reads_fai
              last_latency_ms=None, model=None, firmware=None, worker_tick=started)
 web_results = OrderedDict()
 web_lock = threading.Lock()
-catalog = ()
+catalog = ((), {})
 plc = None
 last_refresh = -1e9
 next_connect = 0.0
@@ -161,7 +162,7 @@ def ensure_plc():
     if not driver.open():
         raise RuntimeError("PLC open failed")
     last_refresh = time.monotonic()
-    catalog = tuple(sorted(driver.tags))
+    catalog = build_catalog(driver.tags)
     info = driver.info
     update(plc_state="session_open", tag_count=len(driver.tags),
            model=str(info.get("product_name", info.get("product_type", ""))),
@@ -176,7 +177,7 @@ def refresh(driver):
         return False
     last_refresh = time.monotonic()
     driver.get_tag_list(program="*" if cfg["init_program_tags"] else None)
-    catalog = tuple(sorted(driver.tags))
+    catalog = build_catalog(driver.tags)
     update(tag_count=len(driver.tags))
     return True
 
@@ -302,8 +303,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self.send_data({"error":"Invalid offset"}, 400)
                 return
-            names = [name for name in catalog if q in name.casefold()]
-            self.send_data({"total":len(names),"offset":offset,"tags":names[offset:offset+limit]})
+            roots, children = catalog
+            parent = args.get("parent", [""])[0]
+            rows = children.get(parent, []) if parent else roots
+            rows = [r for r in rows if q in r["name"].casefold() or q in r["type"].casefold() or q in r["kind"].casefold()]
+            self.send_data({"total":len(rows),"offset":offset,"tags":[r["name"] for r in rows[offset:offset+limit]],"entries":rows[offset:offset+limit]})
         elif path.endswith("/result"):
             key = parse_qs(parsed.query).get("id",[""])[0]
             with web_lock:

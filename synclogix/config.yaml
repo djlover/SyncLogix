@@ -1,5 +1,5 @@
 name: SyncLogix
-version: "0.1.1"
+version: "0.1.2"
 slug: synclogix
 description: Read-only MQTT to Rockwell EtherNet/IP gateway (experimental)
 url: https://github.com/djlover/SyncLogix
