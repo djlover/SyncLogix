@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs
 from webui import HTML
 from catalog import build_catalog
 from subscriptions import Subscriptions
+from discovery import config_topic, config_payload
 from pathlib import Path
 from importlib.metadata import version
 
@@ -19,7 +20,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.2.0"
+VERSION = "0.4.0"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -44,6 +45,12 @@ catalog = ((), {})
 subscriptions = Subscriptions('/data/subscriptions.json')
 subscription_view = tuple(subscriptions.items.values())
 poll_enabled = cfg.get('polling_enabled', False)
+discovery_prefix = cfg.get('discovery_prefix','homeassistant').strip('/')
+if not re.fullmatch(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*', discovery_prefix):
+    raise SystemExit('Invalid discovery prefix')
+rediscover = threading.Event()
+state_cache = {}
+state_lock = threading.Lock()
 plc = None
 last_refresh = -1e9
 next_connect = 0.0
@@ -60,7 +67,7 @@ def snapshot():
     with stats_lock:
         result = stats.copy()
     result["worker_age_seconds"] = round(time.monotonic() - result.pop("worker_tick"), 1)
-    result.update(version=VERSION, pycomm3=version("pycomm3"), paho_mqtt=version("paho-mqtt"),
+    result.update(discovery_entities=sum(bool(x.get("discovery")) for x in subscription_view), version=VERSION, pycomm3=version("pycomm3"), paho_mqtt=version("paho-mqtt"),
                   uptime_seconds=int(time.monotonic()-started), queue_depth=jobs.qsize(),
                   write_enabled=False, polling_enabled=poll_enabled, active_subscriptions=len(subscription_view), timestamp=stamp())
     return result
@@ -98,6 +105,19 @@ def reject(req, op, code, message):
     count("rejected")
     reply(req, op, success=False, quality="bad", error=dict(code=code, message=message))
 
+def announce(item):
+    d = item.get("discovery")
+    if not d or not connected.is_set():
+        return
+    topic = config_topic(discovery_prefix,base,cfg["client_id"],item["id"],d["component"])
+    client.publish(topic,json.dumps(config_payload(base,cfg["client_id"],item)),qos=1,retain=True)
+
+def clear_discovery(item):
+    if item and item.get("discovery"):
+        d = item["discovery"]
+        topic = config_topic(discovery_prefix,base,cfg["client_id"],item["id"],d["component"])
+        client.publish(topic,b"",qos=1,retain=True)
+
 def on_connect(c, userdata, flags, reason, properties):
     if reason.is_failure:
         log.warning("MQTT connection refused: %s", reason)
@@ -105,6 +125,8 @@ def on_connect(c, userdata, flags, reason, properties):
     connected.set()
     update(mqtt_connected=True)
     c.subscribe(base + "/request/+", qos=1)
+    c.subscribe(discovery_prefix + "/status", qos=1)
+    rediscover.set()
     c.publish(base + "/status", "online", qos=1, retain=True)
     log.info("MQTT connected")
 
@@ -114,6 +136,10 @@ def on_disconnect(c, userdata, flags, reason, properties):
     log.warning("MQTT disconnected: %s", reason)
 
 def on_message(c, userdata, message):
+    if message.topic == discovery_prefix + "/status":
+        if message.payload == b"online":
+            rediscover.set()
+        return
     op = message.topic.rsplit("/", 1)[-1]
     try:
         req = decode(message.payload)
@@ -196,12 +222,27 @@ def process(op, req):
     if op in ("subscribe", "unsubscribe", "list"):
         try:
             if op == "subscribe":
+                previous = subscriptions.items.get(req.get("subscription_id",req["id"]))
+                if not connected.is_set() and (req.get("discovery") or (previous and previous.get("discovery"))):
+                    raise ValueError("MQTT must be connected to change discovery")
                 item = subscriptions.add(req)
+                if previous and previous.get("discovery") and (not item.get("discovery") or previous["discovery"]["component"] != item["discovery"]["component"]):
+                    clear_discovery(previous)
+                announce(item)
+                with state_lock:
+                    state_cache.pop(item["id"],None)
                 subscription_view = tuple(subscriptions.items.values())
                 reply(req, op, success=True, subscription=item, polling_enabled=poll_enabled)
             elif op == "unsubscribe":
                 sid = req.get("subscription_id", req["id"])
+                previous = subscriptions.items.get(sid)
+                if previous and previous.get("discovery") and not connected.is_set():
+                    raise ValueError("MQTT must be connected to remove discovery")
                 removed = subscriptions.remove(sid)
+                if removed:
+                    clear_discovery(previous)
+                    with state_lock:
+                        state_cache.pop(sid,None)
                 subscription_view = tuple(subscriptions.items.values())
                 reply(req, op, success=removed, subscription_id=sid)
             else:
@@ -302,6 +343,8 @@ def poll_once():
         except (ValueError,TypeError):
             data = dict(id=sid,tag=tag,timestamp=stamp(),value=None,quality="bad",
                         success=False,error={"code":"RESPONSE_ENCODING","message":"Unsupported or oversized value"})
+        with state_lock:
+            state_cache[sid] = {"value":str(data.get("value"))[:160], "quality":data["quality"],"timestamp":data["timestamp"]}
         if subscriptions.should_publish(sid,data,now) and connected.is_set():
             sent = client.publish(base+"/state/"+sid,json.dumps(data,allow_nan=False),qos=1,retain=False)
             if sent.rc == mqtt.MQTT_ERR_SUCCESS:
@@ -312,6 +355,12 @@ def worker():
     global next_connect
     while not stop.is_set():
         update(worker_tick=time.monotonic())
+        if rediscover.is_set() and connected.is_set():
+            rediscover.clear()
+            for item in subscription_view:
+                announce(item)
+            for runtime in subscriptions.runtime.values():
+                runtime.update(last=None,sent=0,due=0)
         try:
             queued, op, req = jobs.get(timeout=0.5)
         except queue.Empty:
@@ -373,9 +422,11 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
         elif path.endswith("/subscriptions"):
-            self.send_data({"polling_enabled":poll_enabled,"subscriptions":list(subscription_view)})
+            with state_lock:
+                live = dict(state_cache)
+            self.send_data({"polling_enabled":poll_enabled,"subscriptions":list(subscription_view),"live":live})
         elif path.endswith("/settings"):
-            self.send_data({"base_topic":base,"write_enabled":False})
+            self.send_data({"base_topic":base,"write_enabled":False,"discovery_prefix":discovery_prefix,"polling_enabled":poll_enabled})
         elif path.endswith("/catalog"):
             args = parse_qs(parsed.query)
             q = args.get("q", [""])[0][:160].casefold()

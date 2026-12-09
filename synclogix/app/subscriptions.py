@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 from protocol import validate_tag, valid_id
+from discovery import validate_discovery
 
 def validate(req):
     sid = req.get("subscription_id", req.get("id"))
@@ -19,7 +20,7 @@ def validate(req):
     if type(change) is not bool or type(persist) is not bool:
         raise ValueError("Expected boolean flags")
     return dict(id=sid, tag=tag, interval_ms=interval, heartbeat_seconds=heartbeat,
-                publish_on_change=change, persist=persist)
+                publish_on_change=change, persist=persist, discovery=validate_discovery(req.get('discovery')))
 
 class Subscriptions:
     def __init__(self, path):

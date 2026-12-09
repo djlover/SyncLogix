@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+Combined 0.3/0.4 milestone: MQTT Discovery for sensors and binary sensors, availability and expiry, persistent discovery metadata, reannouncement on broker/HA reconnect, web subscription editing, catalog-to-subscription shortcut, live last observed values, expanded offline guide. Write remains unavailable. No PLC driver changes. Physical integration testing pending.
+
+
 ## 0.2.0
 Persistent read subscriptions, batched polling, change/heartbeat publishing, Ingress management, MQTT subscribe/unsubscribe/list, polling OFF by default, 32 subscriptions max, minimum 5 seconds, non-retained state, original PLC icon. Hardware polling validation pending.
 

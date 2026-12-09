@@ -1,5 +1,5 @@
 name: SyncLogix
-version: "0.2.0"
+version: "0.4.0"
 slug: synclogix
 description: Read-only MQTT to Rockwell EtherNet/IP gateway (experimental)
 url: https://github.com/djlover/SyncLogix
@@ -14,6 +14,7 @@ panel_icon: mdi:lan-connect
 panel_admin: true
 watchdog: http://[HOST]:8099/health
 options:
+  discovery_prefix: homeassistant
   polling_enabled: false
   plc_path: ""
   mqtt_host: core-mosquitto
@@ -29,6 +30,7 @@ options:
   init_program_tags: true
   log_level: info
 schema:
+  discovery_prefix: str
   polling_enabled: bool
   plc_path: str
   mqtt_host: str
