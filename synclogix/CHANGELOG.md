@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 — interfaccia compatta
+Sottoscrizioni in tabella ordinata per ID con filtro, una riga per elemento, orario locale HH:mm:ss e timestamp completo al passaggio del mouse, qualità dell'ultima lettura, pulsanti Modifica/Elimina affiancati. Su schermi stretti scorrimento orizzontale. Editor, helper MQTT, risposta JSON, guida dettagliata, registro errori e whitelist espandibili. Grafici affiancati quando lo spazio lo consente. Messaggi operativi vicino alle azioni. Nessuna modifica al motore CIP, polling, protezioni Write o runtime palette.
+
+
 ## 0.9.0 — candidata al collaudo
 Advanced Diagnostics: selezione 1/6/12/24/168 ore, grafici locali canvas, min/media/max delle latenze campionate (non di tutte le operazioni), delta dei contatori con esclusione dei reset rilevati, CSV e JSON, ultimi errori della sessione (max 200, mostrati 30), whitelist visibile solo via Ingress. Storico persistente 10080 campioni circa 7 giorni. Write: read-back abilitato di default con write_readback, confronto REAL float32, messaggi più specifici; nessun retry. Un read-back fallito non prova che la scrittura non sia avvenuta. Write resta disabilitato di default. Multi Read conserva results negli errori quando presenti. La palette mantiene i tipi dei nodi precedenti. Backup ripristina automaticamente le sottoscrizioni, non le opzioni Supervisor. Collaudo reale obbligatorio; non usare su funzioni di sicurezza. 
 

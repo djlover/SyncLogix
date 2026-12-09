@@ -1,4 +1,4 @@
-# SyncLogix 0.9.0 — Manuale operativo
+# SyncLogix 0.9.1 — Manuale operativo
 
 Gateway MQTT per PLC Rockwell EtherNet/IP, con interfaccia Home Assistant e palette nativa Node-RED. Versione sperimentale: utilizzare inizialmente su variabili di prova, non per funzioni di sicurezza.
 
@@ -75,9 +75,9 @@ Esempio sensore di temperatura (solo se il TAG misura effettivamente gradi Celsi
 
 La disponibilità dipende da stato gateway, qualità del dato e scadenza. expire_after = 3 × max(intervallo in secondi, heartbeat) + 10 secondi. Discovery è retained, i valori no. Rimozione e aggiornamento richiedono broker connesso; in caso di interruzione possono rimanere configurazioni retained da eliminare manualmente. Le automazioni devono gestire indisponibilità e dati obsoleti.
 
-## 6. Palette nativa Node-RED 0.9.0
+## 6. Palette nativa Node-RED 0.9.1
 
-Dalla pagina web SyncLogix → Guida MQTT → Node-RED scaricare node-red-contrib-synclogix-0.9.0.tgz. Nel gestore palette di Node-RED selezionare Installa → Upload module tgz file → scegliere il file → Upload. Riavviare Node-RED se richiesto. Per aggiornare, installare il nuovo pacchetto con lo stesso nome; conservare i flow e le credenziali. Il pacchetto non è pubblicato sul registry npm e richiede la dipendenza mqtt installabile nell'ambiente Node-RED.
+Dalla pagina web SyncLogix → Guida MQTT → Node-RED scaricare node-red-contrib-synclogix-0.9.1.tgz. Nel gestore palette di Node-RED selezionare Installa → Upload module tgz file → scegliere il file → Upload. Riavviare Node-RED se richiesto. Per aggiornare, installare il nuovo pacchetto con lo stesso nome; conservare i flow e le credenziali. Il pacchetto non è pubblicato sul registry npm e richiede la dipendenza mqtt installabile nell'ambiente Node-RED.
 
 Configurare un broker SyncLogix condiviso: URL mqtt://core-mosquitto:1883 (o proprio broker), credenziali, base topic uguale all'add-on. Attendere la diagnostica prima di inviare richieste.
 
@@ -178,5 +178,8 @@ Non interrompere PLC, broker o automazioni di produzione per effettuare prove di
 Repository: https://github.com/djlover/SyncLogix
 In caso di errore raccogliere versione, registro add-on, JSON diagnostico, messaggio completo della seconda uscita Node-RED e orario del test. Non condividere credenziali.
 
-## 0.9.0 — candidata al collaudo
+## 0.9.1 — candidata al collaudo
 Advanced Diagnostics: selezione 1/6/12/24/168 ore, grafici locali canvas, min/media/max delle latenze campionate (non di tutte le operazioni), delta dei contatori con esclusione dei reset rilevati, CSV e JSON, ultimi errori della sessione (max 200, mostrati 30), whitelist visibile solo via Ingress. Storico persistente 10080 campioni circa 7 giorni. Write: read-back abilitato di default con write_readback, confronto REAL float32, messaggi più specifici; nessun retry. Un read-back fallito non prova che la scrittura non sia avvenuta. Write resta disabilitato di default. Multi Read conserva results negli errori quando presenti. La palette mantiene i tipi dei nodi precedenti. Backup ripristina automaticamente le sottoscrizioni, non le opzioni Supervisor. Collaudo reale obbligatorio; non usare su funzioni di sicurezza. 
+
+## 0.9.1 — interfaccia compatta
+Sottoscrizioni in tabella ordinata per ID con filtro, una riga per elemento, orario locale HH:mm:ss e timestamp completo al passaggio del mouse, qualità dell'ultima lettura, pulsanti Modifica/Elimina affiancati. Su schermi stretti scorrimento orizzontale. Editor, helper MQTT, risposta JSON, guida dettagliata, registro errori e whitelist espandibili. Grafici affiancati quando lo spazio lo consente. Messaggi operativi vicino alle azioni. Nessuna modifica al motore CIP, polling, protezioni Write o runtime palette.
