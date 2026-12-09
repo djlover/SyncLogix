@@ -57,7 +57,7 @@ module.exports = function(RED) {
       if(packet.retain||typeof data.id!=="string"||topic!==node.base+"/response/"+data.id)return;
       const p=node.pending.get(data.id);if(!p)return;
       node.pending.delete(data.id);clearTimeout(p.timer);
-      if(data.success!==true||data.operation!==p.op||(p.op==="read"&&p.tag&&(data.quality!=="good"||data.tag!==p.tag||!Object.prototype.hasOwnProperty.call(data,"value"))))p.finish({code:data.error?.code||"BAD_RESPONSE",message:data.error?.message||"Read failed"});
+      if(data.success!==true||data.operation!==p.op||(p.op==="read"&&p.tag&&(data.quality!=="good"||data.tag!==p.tag||!Object.prototype.hasOwnProperty.call(data,"value"))))p.finish({code:data.error?.code||"BAD_RESPONSE",message:data.error?.message||"Read failed",results:data.results});
       else p.finish(null,data);
     });
     node.request=(owner,op,fields,timeout,finish)=>{
@@ -126,7 +126,7 @@ module.exports = function(RED) {
     node.on("input",(msg,send,done)=>{
       const finish=(err,data)=>{
         if(!closed){
-          if(err){msg.payload=null;msg.synclogix={success:false,error:err};status("red",String(err.message).slice(0,80));send([null,msg]);}
+          if(err){msg.payload=null;msg.synclogix={success:false,error:err};status("red",String((err.code?err.code+": ":"")+err.message).slice(0,80));send([null,msg]);}
           else{msg.payload=kind==="multi"?data.results:kind==="write"?data.value:data;msg.synclogix=data;status("green","OK");send([msg,null]);}
         }
         if(done)done();
@@ -141,6 +141,7 @@ module.exports = function(RED) {
         op="read";fields={tags};
       }else if(kind==="write"){
         if(msg.confirm!==true){finish({message:"msg.confirm must be true"});return;}
+        if(typeof msg.payload==="number"&&(!Number.isFinite(msg.payload)||(Number.isInteger(msg.payload)&&!Number.isSafeInteger(msg.payload)))){finish({code:"INVALID_SCALAR",message:"Unsafe or non-finite number"});return;}
         op="write";fields={tag,value:msg.payload,confirm:true};
       }else{
         if(!sid){finish({message:"Subscription ID required"});return;}

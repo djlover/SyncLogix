@@ -1,5 +1,6 @@
 import json
 import math
+import struct
 import os
 from collections import deque
 from pathlib import Path
@@ -49,12 +50,12 @@ def restore_items(data):
 class History:
     def __init__(self,path):
         self.path=Path(path)
-        self.rows=deque(maxlen=1440)
+        self.rows=deque(maxlen=10080)
         try:
-            if self.path.stat().st_size<2000000:
+            if self.path.stat().st_size<12000000:
                 rows=json.loads(self.path.read_text())
                 if isinstance(rows,list):
-                    self.rows.extend(x for x in rows[-1440:] if isinstance(x,dict))
+                    self.rows.extend(x for x in rows[-10080:] if isinstance(x,dict))
         except (OSError,ValueError):
             pass
     def add(self,s):
@@ -64,3 +65,21 @@ class History:
         with open(tmp,"w") as f:
             json.dump(list(self.rows),f,allow_nan=False)
         os.replace(tmp,self.path)
+
+def write_matches(dtype, requested, observed):
+    if dtype == "REAL":
+        try:
+            return float(observed) == struct.unpack("<f", struct.pack("<f", requested))[0]
+        except (OverflowError, TypeError, ValueError, struct.error):
+            return False
+    return type(observed) is type(requested) and observed == requested
+
+WRITE_ERRORS = {
+    "WRITE_DISABLED":"Scrittura disabilitata",
+    "TAG_NOT_ALLOWED":"TAG non autorizzato o sintassi esclusa",
+    "CONFIRM_REQUIRED":"Conferma booleana obbligatoria",
+    "INVALID_SCALAR":"Valore non scalare o non finito",
+    "WRITE_RATE_LIMIT":"Attendere almeno 2 secondi",
+    "DUPLICATE_WRITE":"ID scrittura duplicato",
+    "TYPE_CHECK_FAILED":"Tipo incompatibile o valore fuori range",
+}

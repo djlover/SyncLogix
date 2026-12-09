@@ -1,5 +1,5 @@
 name: SyncLogix
-version: "0.8.0"
+version: "0.9.0"
 slug: synclogix
 description: Controlled MQTT to Rockwell EtherNet/IP gateway (experimental)
 url: https://github.com/djlover/SyncLogix
@@ -14,6 +14,7 @@ panel_icon: mdi:lan-connect
 panel_admin: true
 watchdog: http://[HOST]:8099/health
 options:
+  write_readback: true
   write_enabled: false
   write_allowlist: []
   discovery_prefix: homeassistant
@@ -32,6 +33,7 @@ options:
   init_program_tags: true
   log_level: info
 schema:
+  write_readback: bool
   write_enabled: bool
   write_allowlist:
     - str

@@ -12,7 +12,10 @@ from urllib.parse import urlsplit, parse_qs
 from webui import HTML
 from catalog import build_catalog
 from subscriptions import Subscriptions
-from advanced import validate_write, check_type, restore_items, History
+from advanced import validate_write, check_type, restore_items, History, write_matches, WRITE_ERRORS
+import csv
+import io
+from collections import deque
 from discovery import config_topic, config_payload
 from pathlib import Path
 from importlib.metadata import version
@@ -21,7 +24,7 @@ import paho.mqtt.client as mqtt
 from pycomm3 import LogixDriver
 from protocol import decode, read_tags, page, stamp, valid_id
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 cfg = json.loads(Path("/data/options.json").read_text())
 logging.basicConfig(level=getattr(logging, cfg["log_level"].upper()), format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("synclogix")
@@ -59,6 +62,8 @@ history = History('/data/diagnostics-history.json')
 history_lock = threading.Lock()
 write_seen = OrderedDict()
 write_last = 0.0
+error_events = deque(maxlen=200)
+event_lock = threading.Lock()
 
 def update(**kw):
     with stats_lock:
@@ -93,6 +98,10 @@ def publish(topic, data, retain=False):
 
 def reply(req, op, **fields):
     result = dict(id=req["id"], operation=op, timestamp=stamp(), **fields)
+    if result.get("success") is False:
+        err = result.get("error", {})
+        with event_lock:
+            error_events.append(dict(timestamp=result["timestamp"],operation=op,code=err.get("code","PARTIAL_OR_FAILED")))
     if req.get("_web") is True:
         try:
             encoded = json.dumps(result, allow_nan=False)
@@ -257,8 +266,16 @@ def process(op, req):
             # Only exact configured scalar tags; no retries or arbitrary paths.
             driver = ensure_plc()
             before = driver.read(tag)
-            if not before or not check_type(before.type,value):
-                raise ValueError("TYPE_CHECK_FAILED")
+            if not before:
+                count("writes_failed")
+                reject(req,op,"TYPE_CHECK_FAILED","Lettura preliminare del TAG fallita")
+                return
+            if not check_type(before.type,value):
+                count("writes_failed")
+                reject(req,op,"TYPE_CHECK_FAILED",f"Atteso {before.type}; ricevuto {type(value).__name__} incompatibile o fuori range")
+                return
+            if not connected.is_set():
+                raise ValueError("MQTT_OFFLINE")
             write_seen[req["id"]] = True
             if len(write_seen)>4096:
                 write_seen.popitem(last=False)
@@ -268,11 +285,21 @@ def process(op, req):
                 count("writes_failed")
                 reply(req,op,success=False,quality="bad",tag=tag,error={"code":"WRITE_UNCONFIRMED","message":"Write not confirmed; verify PLC independently"})
                 return
+            if cfg.get("write_readback",True):
+                try:
+                    after = driver.read(tag)
+                    verified = bool(after) and write_matches(before.type,value,after.value)
+                except Exception:
+                    verified = False
+                if not verified:
+                    count("writes_failed")
+                    reply(req,op,success=False,quality="bad",tag=tag,error={"code":"READBACK_FAILED","message":"Scrittura inviata; verifica non riuscita. Non ripetere automaticamente."})
+                    return
             count("writes_ok")
-            reply(req,op,success=True,quality="good",tag=tag,value=value,type=before.type)
+            reply(req,op,success=True,quality="good",tag=tag,value=value,type=before.type,verified=cfg.get("write_readback",True))
         except ValueError as exc:
             count("writes_failed")
-            reject(req,op,str(exc),"Write rejected")
+            reject(req,op,str(exc),WRITE_ERRORS.get(str(exc),"Richiesta di scrittura non valida"))
         return
     if op in ("subscribe", "unsubscribe", "list"):
         try:
@@ -478,16 +505,33 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("last_read_tags", None)
                 data.pop("last_error", None)
             self.send_data(data, download=path.endswith("/export"))
-        elif path.endswith("/node-red-contrib-synclogix-0.8.0.tgz"):
-            self.send_data(Path("/app/node-red-contrib-synclogix-0.8.0.tgz").read_bytes(),
+        elif path.endswith("/node-red-contrib-synclogix-0.9.0.tgz"):
+            self.send_data(Path("/app/node-red-contrib-synclogix-0.9.0.tgz").read_bytes(),
                            content_type="application/gzip", download=True,
-                           filename="node-red-contrib-synclogix-0.8.0.tgz")
+                           filename="node-red-contrib-synclogix-0.9.0.tgz")
+        elif path.endswith("/events"):
+            with event_lock:
+                self.send_data(list(error_events))
+        elif path.endswith("/write-settings"):
+            self.send_data({"enabled":cfg.get("write_enabled",False),"readback":cfg.get("write_readback",True),"allowlist":cfg.get("write_allowlist",[])})
+        elif path.endswith("/history.csv"):
+            with history_lock:
+                rows=list(history.rows)
+            out=io.StringIO()
+            keys=["timestamp","reads_ok","reads_failed","writes_ok","writes_failed","rejected","reconnects","mqtt_disconnects","last_latency_ms","queue_depth","plc_state","mqtt_connected","uptime_seconds"]
+            writer=csv.DictWriter(out,fieldnames=keys,extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+            self.send_data(out.getvalue().encode(),content_type="text/csv; charset=utf-8",download=True,filename="synclogix-history.csv")
+        elif path.endswith("/history-view"):
+            with history_lock:
+                self.send_data(list(history.rows))
         elif path.endswith("/history"):
             with history_lock:
                 self.send_data(list(history.rows),download=True,filename="synclogix-history.json")
         elif path.endswith("/backup"):
             self.send_data({"schema":1,"version":VERSION,"subscriptions":list(subscription_view),
-                "settings":{k:v for k,v in cfg.items() if k not in ("mqtt_password","mqtt_username","write_enabled","write_allowlist")}},
+                "settings":{k:v for k,v in cfg.items() if k not in ("mqtt_password","mqtt_username","write_enabled","write_allowlist","write_readback")}},
                 download=True,filename="synclogix-backup.json")
         elif path.endswith("/nodered-read.json"):
             self.send_data(Path("/app/nodered-read.json").read_bytes(), content_type="application/json")
